@@ -586,8 +586,8 @@ fn stream_active(
                 if let Err(e) = pad_capture.refresh_viewer(
                     playback.input_focused(),
                     playback.pad_buttons(),
-                    &playback.viewer,
-                    playback.focused_panel(),
+                    &progress.viewer,
+                    playback.desktop_capture(),
                 ) {
                     // Follow the same teardown path as a failed video frame.
                     break Err(e);

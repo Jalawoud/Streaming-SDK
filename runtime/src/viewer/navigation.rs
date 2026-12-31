@@ -4,7 +4,10 @@ use super::*;
 use crate::desktop::Panel;
 use std::sync::{Weak, atomic::AtomicBool};
 
-const OPEN: u32 = 0x8010; // Start + Y. Independent of disconnect and stats.
+#[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+pub(crate) mod keyboard;
+
+use streaming_client_input::policy::MENU_OPEN as OPEN;
 const BUTTONS: [(u32, &str); 6] = [
     (1, "up"),
     (2, "down"),
@@ -15,6 +18,7 @@ const BUTTONS: [(u32, &str); 6] = [
 ];
 const EXPIRY_MS: u64 = 250;
 const OPEN_EVENT: u64 = 7;
+const SELECT_EVENT: u64 = 5;
 const BACK_EVENT: u64 = 6;
 
 // Match the approved controller-hook bound. Admission fails visibly at
@@ -47,6 +51,7 @@ pub(super) struct Lease {
     start: Instant,
     heartbeat: AtomicU64,
     pending: AtomicU64,
+    synchronous: bool,
     capture: bool,
     menu_focus: MenuFocus,
     buttons: Option<Buttons>,
@@ -98,7 +103,24 @@ impl Navigation {
         grants: &BTreeSet<Grant>,
         menu_focus: MenuFocus,
     ) -> Option<Arc<Lease>> {
-        let suffix = hook.strip_prefix("core.session-hooks")?;
+        self.register(
+            hook.strip_prefix("core.session-hooks")?,
+            image,
+            revoked,
+            worker,
+            Some(grants),
+            menu_focus,
+        )
+    }
+    fn register(
+        &self,
+        suffix: &str,
+        image: Option<[u8; 32]>,
+        revoked: Arc<AtomicBool>,
+        worker: Current,
+        grants: Option<&BTreeSet<Grant>>,
+        menu_focus: MenuFocus,
+    ) -> Option<Arc<Lease>> {
         let mut slots = self.leases.lock().ok()?;
         // Never register the same panel identity twice. Distinct workers
         // opening different panels need independent input histories.
@@ -121,15 +143,18 @@ impl Navigation {
             start: Instant::now(),
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(0),
-            capture: grants.contains(&Grant::NavigationCapture),
+            synchronous: grants.is_none(),
+            capture: grants.is_some_and(|g| g.contains(&Grant::NavigationCapture)),
             menu_focus,
-            buttons: grants.contains(&Grant::NavigationButtons).then(|| Buttons {
-                valid: AtomicBool::new(false),
-                history: Mutex::new(History {
-                    changes: VecDeque::with_capacity(WINDOW),
-                    latest: None,
+            buttons: grants
+                .is_some_and(|g| g.contains(&Grant::NavigationButtons))
+                .then(|| Buttons {
+                    valid: AtomicBool::new(false),
+                    history: Mutex::new(History {
+                        changes: VecDeque::with_capacity(WINDOW),
+                        latest: None,
+                    }),
                 }),
-            }),
         });
         if !lease.current() {
             return None;
@@ -219,6 +244,9 @@ pub(crate) struct Cursor {
     id: u64,
     seen: u64,
     routes: [Route; MAX_HOOKS],
+    swap_faces: bool,
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    attachments: [u32; 16],
     requesting: bool,
     // A button stays consumed on its own slot until release, including
     // when the overlay closes or a different overlay takes focus.
@@ -268,6 +296,49 @@ impl Reader {
 pub(crate) type Pads = [Option<(u32, i16)>; 16];
 
 impl Cursor {
+    // A hotplug can reuse an occupied slot between successive polls.
+    // Invalidate only that slot, including a partially held shortcut.
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn attachments(
+        &mut self,
+        current: [u32; 16],
+        mut keyboard: Option<&mut keyboard::Keyboard>,
+    ) {
+        if self.attachments == current {
+            return;
+        }
+        for (slot, &token) in current.iter().enumerate() {
+            if token == self.attachments[slot] {
+                continue;
+            }
+            self.captured[slot] = 0;
+            if let Some(keys) = keyboard.as_deref_mut() {
+                keys.detach(slot);
+            }
+            if slot == 0 {
+                self.requesting = false;
+            }
+            for route in &mut self.routes {
+                route.pads[slot] = Reader::default();
+                if slot == 0
+                    && let Some(lease) = route.owner.upgrade()
+                    && let Some(buttons) = &lease.buttons
+                {
+                    buttons.observe(0, None);
+                }
+            }
+        }
+        self.attachments = current;
+    }
+
+    #[cfg(any(sdl_controllers, test))]
+    pub(crate) fn for_input(swap_faces: bool) -> Self {
+        Self {
+            swap_faces,
+            ..Default::default()
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn route(
         &mut self,
@@ -339,18 +410,20 @@ impl Cursor {
             let all = lease.menu_focus == MenuFocus::All;
             let count = if all { pads.len() } else { 1 };
             let now = lease.now();
-            if !focused
-                || pads[..count].iter().all(Option::is_none)
-                || !lease.current()
-                || now.saturating_sub(lease.heartbeat.load(Ordering::Acquire)) > EXPIRY_MS
-            {
+            let active = focused && pads[..count].iter().any(Option::is_some) && lease.current();
+            if !active || now.saturating_sub(lease.heartbeat.load(Ordering::Acquire)) > EXPIRY_MS {
                 route.pads = Default::default();
                 route.panel = false;
                 lease.pending.store(0, Ordering::Release);
                 if let Some(buttons) = &lease.buttons {
                     buttons.observe(lease.now(), None);
                 }
-                continue;
+                // Hook polling has independent liveness. The keyboard route
+                // runs on this same thread and just rechecked focus and all
+                // owners. Rearm from this sample, with no old edges or actions.
+                if !active || !lease.synchronous {
+                    continue;
+                }
             }
             let own =
                 panel.is_some_and(|p| p.focus && p.name == lease.suffix && p.image == lease.image);
@@ -395,7 +468,14 @@ impl Cursor {
                     for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
                         self.captured[slot] |= current & mask;
                         if pressed & mask != 0 && (all || previous & mask == 0) {
-                            lease.push(index as u64 + 1);
+                            // Only the semantic action changes. Capture, the
+                            // opener and separately approved masks stay physical.
+                            let action = match (self.swap_faces, mask) {
+                                (true, 0x1000) => BACK_EVENT,
+                                (true, 0x2000) => SELECT_EVENT,
+                                _ => index as u64 + 1,
+                            };
+                            lease.push(action);
                         }
                     }
                 } else if panel.is_none() {
@@ -422,6 +502,55 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapped_actions_follow_the_user_on_every_pad_but_capture_physical_buttons() {
+        for swap in [true, false] {
+            let nav = Navigation::default();
+            let panel = Panel {
+                name: ".menu".into(),
+                image: Some([7; 32]),
+                focus: true,
+                ..Default::default()
+            };
+            let lease = nav
+                .grant(
+                    "core.session-hooks.menu",
+                    panel.image,
+                    Default::default(),
+                    Arc::new(|| true),
+                    &BTreeSet::from([Grant::Navigation, Grant::NavigationButtons]),
+                    MenuFocus::All,
+                )
+                .unwrap();
+            let mut cursor = Cursor::for_input(swap);
+            let mut pads = [None; 16];
+            pads[0] = Some((0, 0));
+            pads[15] = Some((0, 0));
+            cursor.route_pads(&nav, true, None, &pads, None);
+            pads[15] = Some((OPEN, 0));
+            assert_eq!(cursor.route_pads(&nav, true, None, &pads, None)[15], OPEN);
+            assert_eq!(lease.read().unwrap(), ["open"]);
+            pads[15] = Some((0, 0));
+            cursor.route_pads(&nav, true, Some(&panel), &pads, None);
+            lease.take_buttons().unwrap();
+            pads[0] = Some((0x1001, 0));
+            pads[15] = Some((0x2000, 0));
+            let held = cursor.route_pads(&nav, true, Some(&panel), &pads, None);
+            assert_eq!((held[0], held[15]), (0x1001, 0x2000));
+            assert_eq!(
+                lease.read().unwrap(),
+                if swap {
+                    ["up", "back", "select"]
+                } else {
+                    ["up", "select", "back"]
+                }
+            );
+            assert_eq!(lease.take_buttons().unwrap()[0].1, 0x1001);
+            assert_eq!(cursor.route_pads(&nav, true, None, &pads, None), held);
+            assert!(lease.read().unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn repeat_only_directions_while_the_same_panel_owns_focus() {
@@ -520,6 +649,7 @@ mod tests {
             start: Instant::now() - Duration::from_millis(EXPIRY_MS + 1),
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(OPEN_EVENT),
+            synchronous: false,
             capture: false,
             menu_focus: MenuFocus::Actions,
             buttons: None,

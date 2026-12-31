@@ -59,6 +59,26 @@ class ViewerSession {
                             : tr("%1 (image %2)").arg(id, digest.left(16));
   }
 
+  static QString panelKeys(const QJsonObject &body) {
+    static const QRegularExpression mapper(R"(\Acore\.desktop-input(?:\.[A-Za-z0-9_-]+)+\z)");
+    static const QRegularExpression image(R"(\A[0-9a-f]{64}\z)");
+    const auto id = body["id"].toString(), digest = body["digest"].toString();
+    const auto shortcut = body["panel_shortcut"].toString();
+    const QJsonObject access{{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
+    const bool additional = body["additional_controllers"] == true;
+    if (body.size() != (additional ? 6 : 5) || body["proposal"] != access || id.size() > 160 ||
+        !mapper.match(id).hasMatch() || !image.match(digest).hasMatch() ||
+        !QStringList{"Start+Select+L1+R1","Start+Select","Hold Select","Hold Start"}.contains(shortcut)) return {};
+    auto keys = shortcut == "Start+Select+L1+R1" ? shortcut : shortcut + tr(" or Start+Select+L1+R1");
+    if (additional)
+      return tr("Menu shortcut for %1\nAllow controllers 2–16 to use %2 for the approved menu? "
+                "These presses stay local. Hold Start+Select+L1+R1 for 1.5 seconds to disconnect.")
+          .arg(source(id, digest), keys);
+    return tr("Controller navigation for %1\nAllow %2 or Start+Y to open its menu on any controller? "
+              "While it has focus, pause game input from all controllers and send D-pad, stick, A and B actions as menu keys. "
+              "Hold Start+Select+L1+R1 for 1.5 seconds to disconnect.").arg(source(id, digest), keys);
+  }
+
   void hello(QProcess &child) {
     if (!ready || !live || !nonce.isEmpty() || child.state() != QProcess::Running) return;
     nonce = QUuid::createUuid().toString(QUuid::Id128).toLatin1();
@@ -460,8 +480,11 @@ public:
       ticket = number;
       proposal = body["proposal"].toObject();
       const bool shared = body.contains("shared_navigation");
-      auto text = hookIdentity(id, body["digest"]) && valid(proposal)
-          ? question(id, digest, shared) : QString{};
+      const bool keys = body.contains("panel_shortcut");
+      const bool additional = body.contains("additional_controllers");
+      auto text = keys ? panelKeys(body) :
+          (hookIdentity(id, body["digest"]) && valid(proposal) ? question(id, digest, shared) : QString{});
+      if (additional && !keys) text.clear();
       // Only the trusted viewer can offer to withhold game input. No new
       // button data is sent to the scene. An old receipt covers navigation
       // alone, so keep its answer and its saved identity separate.
@@ -483,13 +506,16 @@ public:
       }
       // Persist access only. Actions such as quit, settings changes and
       // controller adjustments always require a fresh user decision.
-      const QByteArray allow = shared ? "allow-controllers" : (protect ? "allow-focus" : "allow");
+      const QByteArray allow = additional ? "allow-panel-shortcut" : keys ? "allow-panel-keys" :
+          (shared ? "allow-controllers" : (protect ? "allow-focus" : "allow"));
       QString permission;
       if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access" &&
           !proposal.contains("combinations")) {
         QJsonArray identity{id, digest, target.identity, target.endpoint, target.app, proposal};
         if (protect) identity.append("protect_gamepad");
         if (shared) identity.append("shared_navigation");
+        if (keys) identity.append(body["panel_shortcut"]);
+        if (additional) identity.append("additional_controllers");
         const auto subject = QJsonDocument(identity).toJson(QJsonDocument::Compact);
         permission = "viewerPermissions/v1/" + QString::fromLatin1(
             QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());

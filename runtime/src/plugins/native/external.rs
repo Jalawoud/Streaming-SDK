@@ -10,9 +10,9 @@ use super::abi;
         all(windows, target_env = "gnu")
     )
 ))]
-use super::{
-    Arranged, Factories, Mode, PhantomData, Plugins, Profile, Slot, Stream, isolated, video_open,
-};
+use super::{Arranged, Factories, PhantomData, Slot, isolated};
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+use super::{Mode, Plugins, Profile, Stream, video_open};
 use crate::plugins::authority;
 #[cfg(target_os = "macos")]
 use crate::plugins::external::Local;
@@ -95,7 +95,16 @@ enum Domain {
     Picture,
 }
 
+#[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+mod menu;
+#[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+pub(super) use menu::{
+    bind_controller_shortcut, bind_menus, controller_shortcut, paired_menu, retire_menu,
+};
+
 struct Channel {
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    menu: menu::Overlay,
     draw_gpu: bool,
     process: Mutex<Option<External>>,
     activation: Local,
@@ -169,6 +178,8 @@ impl Channel {
             domain == Domain::Picture,
         )?;
         let channel = Arc::new(Self {
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            menu: menu::Overlay::new(path),
             draw_gpu: worker.draw_gpu,
             activation: worker.activation()?,
             process: Mutex::new(Some(worker)),
@@ -392,6 +403,12 @@ fn bridge_with(
         );
         #[cfg(not(target_os = "macos"))]
         return Err(format!("isolated media preflight failed for {id} ({contract})").into());
+    }
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    if contract == "session-hooks/1" {
+        // Never silently fall back to keyboard emulation when a modern
+        // navigation hook is present, including after a denied request.
+        channel.menu.hook.store(true, Ordering::Release);
     }
     let owner = Box::new(Owner {
         _channel: channel,

@@ -66,6 +66,8 @@ impl Factories<VideoDraw> {
         device: NonNull<c_void>,
         backend: u32,
     ) -> Result<Plugins<VideoDraw>> {
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+        external::bind_menus(&self.0);
         self.open(video_open(mode, profile), device.as_ptr(), backend)
     }
 }
@@ -153,6 +155,10 @@ impl Instance<VideoDraw> {
     }
     pub fn can_redraw(&self) -> bool {
         self.table().redraw.is_some()
+    }
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn retire_menu(&self) {
+        external::retire_menu(self.module());
     }
     pub(crate) fn overlay_image(&self) -> Option<[u8; 32]> {
         #[cfg(any(target_os = "linux", windows, target_os = "macos"))]

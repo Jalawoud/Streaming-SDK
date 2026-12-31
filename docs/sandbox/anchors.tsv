@@ -339,7 +339,11 @@ open	abi/src/lib.rs	fn streaming_open_v1(	Create an endpoint with caller configu
 owner-cancelled	abi/src/state/context.rs	"operation.cancelled" if method.starts_with("operation.")	Read cancellation while an owner callback is installed
 pair-prompt	Tsuki/ui/windows/isolated/hostbridge.h	connect(&c, &Client::pairingPin	Keep the pairing PIN and QR display in trusted dialogs
 panel-forward	groups/adapter/examples/panel.c	method.operation = TEXT("read")	Request the file operation only through the reviewed peer
+panel-keys	runtime/src/plugins/native/external/menu.rs	fn paired_menu(	Match the exact controller image, active desktop observer and draw selection
+panel-permit	runtime/src/viewer/launcher.rs	fn panel_keys(	Require the local launcher answer for this shortcut route
+panel-press	runtime/src/viewer/navigation/keyboard.rs	fn adjust(	Check focus, activation, freshness and the declared per-controller shortcut
 panel-read	groups/adapter/examples/panel.c	host->read_event(STATUS_TOPIC	Read the permitted event or advance the instance-local cursor
+panel-send	runtime/src/plugins/native/extra.rs	fn menu_action(	Notify only the selected keyboard observer and discard reports
 panel-show	groups/adapter/examples/panel.c	host->resolve(	Check the optional meter version and keep the independent fallback
 pcm-apply	runtime/src/viewer/pcm.rs	fn pcm<	Apply the live plans locally without waiting for hook callbacks
 pcm-grant	runtime/src/viewer/pcm.rs	fn grant_media(	Assign one of four active media slots after approval

@@ -335,3 +335,52 @@ extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV
 } catch (...) {
   return __LINE__;
 }
+
+// The Rust test drives the ordinary controller and menu routes between
+// frames. Keep the WARP render target and its device alive until all
+// proxies using that device have closed. No plugin DLL is loaded here.
+extern "C" void *streaming_test_panel_open(void **device) try {
+  auto screen = std::make_unique<Screen>();
+  if (!screen->open(false, 960, 540)) return nullptr;
+  *device = screen->device.Get();
+  return screen.release();
+} catch (...) {
+  return nullptr;
+}
+
+extern "C" void streaming_test_panel_close(void *screen) {
+  delete static_cast<Screen *>(screen);
+}
+
+extern "C" int streaming_test_panel_read(void *opaque, void *owner, StreamingLayerFn layer,
+                                         uint32_t id, uint32_t *pixels, size_t count) try {
+  auto &screen = *static_cast<Screen *>(opaque);
+  if (screen.pixels.size() != count) return -1;
+  StreamingFrameMeta meta{};
+  meta.tags[0] = id;
+  meta.tags[1] = id * 1500;
+  meta.tags[2] = 1;
+  StreamingDrawFrameV1 frame{};
+  frame.size = sizeof(frame);
+  frame.width = screen.width;
+  frame.height = screen.height;
+  frame.context = screen.context.Get();
+  frame.target = screen.view.Get();
+  frame.id = id;
+  frame.now_us = 1000000ULL * id / 60;
+  frame.frame = &meta;
+  frame.fresh = 1;
+  frame.picture = {{0, 0, 1, 1}, {0, 0, 1, 1}};
+  StreamingLayerV1 info{};
+  info.size = sizeof(info);
+  const auto result = layer(owner, &frame, &info);
+  if (result < 0) return -1;
+  if (info.area[2] == 0) return 0;
+  if (!(info.flags & STREAMING_LAYER_FOCUS) || !screen.read()) return -1;
+  if (std::count_if(screen.pixels.begin(), screen.pixels.end(),
+                    [](uint32_t p) { return (p >> 24) != 0; }) < 10000) return -1;
+  std::copy(screen.pixels.begin(), screen.pixels.end(), pixels);
+  return 1;
+} catch (...) {
+  return -1;
+}

@@ -285,3 +285,82 @@ fn isolated_picture_settings_windows() -> crate::control::Result<()> {
     );
     Ok(())
 }
+
+#[cfg(all(sdl_controllers, target_env = "gnu"))]
+#[test]
+#[ignore = "requires AppContainer, WARP, the keyboard-only overlay and no physical controllers"]
+fn isolated_keyboard_menu_controller() -> crate::control::Result<()> {
+    use super::super::{
+        Controllers, Factories, Factory, Mode, Profile, Slot, VideoDraw,
+        draw::{D3D11, LayerFn},
+    };
+    use crate::desktop::Panel;
+    use std::ptr::{self, NonNull};
+
+    unsafe extern "C" {
+        fn streaming_test_panel_open(device: *mut *mut c_void) -> *mut c_void;
+        fn streaming_test_panel_close(screen: *mut c_void);
+        fn streaming_test_panel_read(
+            screen: *mut c_void,
+            owner: *mut c_void,
+            layer: LayerFn,
+            id: u32,
+            pixels: *mut u32,
+            count: usize,
+        ) -> i32;
+    }
+
+    struct Screen(NonNull<c_void>);
+    impl Drop for Screen {
+        fn drop(&mut self) {
+            // SAFETY: unique fixture, after all draws below have retired.
+            unsafe { streaming_test_panel_close(self.0.as_ptr()) };
+        }
+    }
+    let root = PathBuf::from(std::env::var("STREAMING_TEST_KEYBOARD_MENU_DIR")?).canonicalize()?;
+    let mut device = ptr::null_mut();
+    // SAFETY: on success the screen owns the returned D3D11 device.
+    let screen = Screen(
+        NonNull::new(unsafe { streaming_test_panel_open(&mut device) })
+            .ok_or("no WARP test device")?,
+    );
+    let mode = Mode {
+        width: 480,
+        height: 270,
+        fps: 60,
+    };
+    let draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?.draw(
+        mode,
+        Profile::H264,
+        NonNull::new(device).ok_or("no D3D11 device")?,
+        D3D11,
+    )?;
+    let (index, layer) = draws.layers().next().ok_or("missing menu layer")?;
+    let draw = &draws[index];
+    let mut id = 0;
+    Factory::<Controllers>::exercise_keyboard_menu(&root, (960, 540), || {
+        let mut pixels = vec![0u32; 960 * 540];
+        id += 1;
+        // SAFETY: this calls the live host proxy on the device's owning
+        // thread and writes no more than the exact pixel count supplied.
+        let visible = unsafe {
+            streaming_test_panel_read(
+                screen.0.as_ptr(),
+                draw.context(),
+                layer,
+                id,
+                pixels.as_mut_ptr(),
+                pixels.len(),
+            )
+        };
+        assert!(matches!(visible, 0 | 1), "invalid WARP menu frame");
+        let panel = (visible == 1).then(|| Panel {
+            name: draw.name().to_owned(),
+            image: draw.overlay_image(),
+            focus: true,
+            ..Default::default()
+        });
+        let colors = pixels.into_iter().flat_map(u32::to_le_bytes).collect();
+        Ok((colors, panel))
+    })
+}

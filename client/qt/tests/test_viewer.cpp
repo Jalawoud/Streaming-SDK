@@ -179,6 +179,18 @@ int companion(const QStringList &args) {
   if (scenario == "all-pads" || scenario == "bad-pads-focus") request["shared_navigation"] = true;
   if (scenario == "bad-pads") request["shared_navigation"] = 1;
   if (scenario == "bad-focus") request["protect_gamepad"] = "true";
+  if (scenario.startsWith("panel-") || scenario.startsWith("bad-panel-")) {
+    request["id"] = "core.desktop-input.example";
+    request["proposal"] = QJsonObject{{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
+    request["panel_shortcut"] = scenario == "panel-pair" ? "Start+Select" : "Hold Start";
+    if (scenario == "bad-panel-command") request["panel_shortcut"] = "Quit";
+    if (scenario == "bad-panel-focus") request["shared_navigation"] = true;
+    if (scenario == "panel-other") request["additional_controllers"] = true;
+    if (scenario == "bad-panel-other") request["additional_controllers"] = "true";
+    if (scenario == "bad-panel-digest") request["digest"] = QJsonValue::Null;
+    if (scenario == "bad-panel-scope") request["proposal"] = QJsonObject{{"op","access"},{"scopes",QJsonArray{"navigation.buttons"}}};
+    if (scenario == "bad-panel-id") request["id"] = "core.session-hooks.example";
+  }
   auto json = QJsonDocument(request).toJson(QJsonDocument::Compact);
   print("ui-viewer-ask invalid " + json); // another process/session
   print("ui-viewer-ask " + key + ' ' + json);
@@ -187,6 +199,8 @@ int companion(const QStringList &args) {
     print("ui-viewer-commit " + key + " 1"); // no authorization
     return reply == "viewer 1 deny" ? 0 : 16;
   }
+  if (scenario == "panel-other") return reply == "viewer 1 allow-panel-shortcut" ? 0 : 29;
+  if (scenario.startsWith("panel-")) return reply == "viewer 1 allow-panel-keys" ? 0 : 28;
   if (scenario == "all-pads") return reply == "viewer 1 allow-controllers" ? 0 : 27;
   if (scenario == "protected-menu") return reply == "viewer 1 allow-focus" ? 0 : 26;
   if (reply != "viewer 1 allow") return 17;
@@ -489,11 +503,19 @@ private slots:
     int prompts = 0;
     for (auto scenario : {"access", "access", "fields", "transfer", "transfer", "disconnect", "disconnect",
                           "legacy-menu", "protected-menu", "protected-menu", "legacy-menu", "bad-focus", "bad-pads",
-                          "bad-pads-focus", "all-pads", "all-pads", "protected-menu"}) {
+                          "bad-pads-focus", "all-pads", "all-pads", "protected-menu", "bad-panel-id",
+                          "bad-panel-command", "bad-panel-scope", "bad-panel-focus", "bad-panel-digest",
+                          "panel-hold", "panel-hold", "panel-pair", "bad-panel-other", "panel-other",
+                          "panel-other", "panel-hold"}) {
       qputenv("VIEWER_TRACE", dir.filePath(QString::number(prompts) + "-" + scenario).toUtf8());
       qputenv("VIEWER_CASE", scenario);
       ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
       bridge.installViewerHost({[&](const QString &text, StreamingQt::ViewerHost::Decision answer) {
+        if (QByteArray(scenario).startsWith("panel-")) {
+          QVERIFY(text.contains("core.desktop-input.example") && text.contains("1.5 seconds to disconnect"));
+          QVERIFY(text.contains(QByteArray(scenario) == "panel-pair" ? "Start+Select or" : "Hold Start"));
+          QCOMPARE(text.contains("controllers 2–16"), QByteArray(scenario) == "panel-other");
+        }
         if (QByteArray(scenario) == "all-pads") {
           QCOMPARE(prompts, 10);
           QVERIFY(text.contains("from all controllers") && text.contains("D-pad, stick"));
@@ -520,7 +542,7 @@ private slots:
       QVERIFY(done.wait());
       QVERIFY(done.takeFirst().first().toBool());
     }
-    QCOMPARE(prompts, 11);
+    QCOMPARE(prompts, 14);
   }
 
   void savedAccessRequiresExplicitConsent() {

@@ -94,6 +94,17 @@ static RUMBLE: AtomicU32 = AtomicU32::new(0);
 
 struct VirtualPad(*mut sys::SDL_Joystick);
 impl VirtualPad {
+    fn press(&self, button: Button, down: bool) {
+        // SAFETY: the owner detaches this virtual joystick only on drop.
+        assert_eq!(
+            unsafe { sys::SDL_JoystickSetVirtualButton(self.0, button as i32, down.into()) },
+            0,
+            "button {}: {}",
+            button as i32,
+            sdl2::get_error()
+        );
+    }
+
     fn connect(primary: bool, button: Button) -> Self {
         unsafe extern "C" fn pulse(_: *mut c_void, low: u16, high: u16) -> i32 {
             RUMBLE.store(u32::from(low) << 16 | u32::from(high), Ordering::Relaxed);
@@ -128,7 +139,7 @@ impl VirtualPad {
             let pad = sys::SDL_JoystickOpen(index);
             assert!(!pad.is_null());
             let result = Self(pad);
-            assert_eq!(sys::SDL_JoystickSetVirtualButton(pad, button as i32, 1), 0);
+            result.press(button, true);
             result
         }
     }
@@ -224,3 +235,9 @@ fn isolated_input_new_pad_after_customizing() -> Result<()> {
     assert_eq!(sample[0].family, 2);
     Ok(())
 }
+
+#[cfg(all(
+    sdl_controllers,
+    any(target_os = "linux", all(windows, target_env = "gnu"))
+))]
+mod menu;

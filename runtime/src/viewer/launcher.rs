@@ -18,6 +18,10 @@ pub(super) fn current() -> Option<Arc<Launcher>> {
 enum Response {
     Allow,
     AllowFocusedMenu(MenuFocus),
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    AllowPanelKeys {
+        companion: bool,
+    },
     Deny,
     Applied,
     User(controls::Selection),
@@ -135,6 +139,23 @@ impl Launcher {
         Ok(question)
     }
 
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(super) fn ask_panel_keys(
+        self: &Arc<Self>,
+        binding: &navigation::keyboard::Binding,
+    ) -> Option<Question> {
+        let question = self.reserve().ok()?;
+        let mut body = json!({"ticket":question.ticket.to_string(),
+            "id":format!("core.desktop-input{}",binding.suffix),
+            "digest":hex::encode(binding.image),"panel_shortcut":binding.shortcut.name(),
+            "proposal":{"op":"access","scopes":["navigation.menu"]}});
+        if binding.companion {
+            body["additional_controllers"] = Value::Bool(true);
+        }
+        self.send("ask", &body.to_string());
+        Some(question)
+    }
+
     pub(super) fn receive(&self, line: &str) -> bool {
         let Some(body) = line.strip_prefix("viewer ") else {
             return false;
@@ -163,6 +184,10 @@ impl Launcher {
         };
         let reply = match command {
             "allow" => Response::Allow,
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            "allow-panel-keys" => Response::AllowPanelKeys { companion: false },
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            "allow-panel-shortcut" => Response::AllowPanelKeys { companion: true },
             "allow-focus" => Response::AllowFocusedMenu(MenuFocus::PlayerOne),
             "allow-controllers" => Response::AllowFocusedMenu(MenuFocus::All),
             "deny" => Response::Deny,
@@ -200,6 +225,18 @@ pub(super) struct Question {
 }
 
 impl Question {
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(super) fn panel_keys(&self, companion: bool) -> Option<bool> {
+        if self.at.elapsed() >= EXPIRY || !self.owner.active() {
+            return Some(false);
+        }
+        match self.answer.try_recv() {
+            Ok(Response::AllowPanelKeys { companion: grant }) => Some(companion == grant),
+            Err(mpsc::TryRecvError::Empty) => None,
+            _ => Some(false),
+        }
+    }
+
     pub(super) fn menu_focus(&self) -> Option<MenuFocus> {
         self.menu_focus
     }

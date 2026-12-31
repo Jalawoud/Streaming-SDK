@@ -459,6 +459,50 @@ impl Capture {
             },
         );
     }
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn keyboard_menu(
+        &self,
+        source: &crate::plugins::native::Instance<crate::plugins::native::Controllers>,
+    ) -> Option<crate::viewer::navigation::keyboard::Keyboard> {
+        if !policy::bundled_disconnect() {
+            return None;
+        }
+        let mut menus = self
+            .mappers
+            .running()
+            .filter_map(|i| self.mappers[i].menu_keys(source));
+        let menu = menus.next()?;
+        // The keyboard opener has no panel target until a menu is visible.
+        // An ambiguous pair must not activate multiple overlays.
+        menus
+            .next()
+            .is_none()
+            .then(|| crate::viewer::navigation::keyboard::Keyboard::new(menu))
+    }
+
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn keyboard_ready(&self) -> bool {
+        self.acquired && self.link.live() && self.input_focused()
+    }
+
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn keyboard_action(&mut self, suffix: &str, action: &str) -> bool {
+        if !self.keyboard_ready() {
+            return false;
+        }
+        let Some(index) = self
+            .mappers
+            .running()
+            .find(|i| self.mappers[*i].name() == suffix)
+        else {
+            return false;
+        };
+        if !self.mappers[index].watches() || !self.mappers[index].extended() {
+            return false;
+        }
+        self.mappers[index].menu_action(action, self.w.size())
+    }
+
     fn offer_watchers(&mut self, e: &Event) -> bool {
         for i in self
             .mappers

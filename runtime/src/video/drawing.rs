@@ -254,6 +254,8 @@ impl Drawing {
         if let Some(retire) = &self.before_close {
             retire();
         }
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+        self.draws[i].retire_menu();
         self.draws.turn_off(i);
     }
     fn drop_source(&mut self, i: usize, reason: &str) {

@@ -61,6 +61,27 @@ fn isolated_viewer_menu_shared_navigation() -> Result<()> {
     exercise_menu(Open::Shared)
 }
 
+#[cfg(sdl_controllers)]
+#[test]
+#[ignore = "requires a companion menu, GL 3.3 and no physical controllers"]
+fn isolated_viewer_menu_additional_shortcut() -> Result<()> {
+    exercise_menu(Open::Additional)
+}
+
+#[cfg(sdl_controllers)]
+#[test]
+#[ignore = "requires a companion menu, GL 3.3 and no physical controllers"]
+fn isolated_viewer_menu_standard_shortcut_swapped_faces() -> Result<()> {
+    exercise_menu(Open::StandardSwapped)
+}
+
+#[cfg(sdl_controllers)]
+#[test]
+#[ignore = "requires an isolated controller translating the primary shortcut, GL 3.3 and no physical controllers"]
+fn isolated_viewer_menu_translated_pulse() -> Result<()> {
+    exercise_menu(Open::Translated)
+}
+
 #[test]
 #[ignore = "requires the optional isolated menu fixture and GL 3.3"]
 fn isolated_viewer_menu_local_request() -> Result<()> {
@@ -79,12 +100,26 @@ enum Open {
     Local,
     Custom,
     Shared,
+    #[cfg(sdl_controllers)]
+    Additional,
+    #[cfg(sdl_controllers)]
+    StandardSwapped,
+    #[cfg(sdl_controllers)]
+    Translated,
 }
 
 fn exercise_menu(opening: Open) -> Result<()> {
     let custom = opening == Open::Custom;
     let local = opening == Open::Local;
-    let shared = opening == Open::Shared;
+    #[cfg(sdl_controllers)]
+    let (additional, swapped, translated) = (
+        opening == Open::Additional,
+        opening == Open::StandardSwapped,
+        opening == Open::Translated,
+    );
+    #[cfg(not(sdl_controllers))]
+    let (additional, swapped, translated) = (false, false, false);
+    let shared = opening == Open::Shared || additional || swapped;
     let variable = if custom {
         "STREAMING_TEST_MENU_SHORTCUT_DIR"
     } else {
@@ -145,7 +180,7 @@ fn exercise_menu(opening: Open) -> Result<()> {
         ..Default::default()
     };
     let blank = screen(&mut canvas, &mut drawing, &meta)?;
-    let mut cursor = Cursor::default();
+    let mut cursor = Cursor::for_input(swapped);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
     let approval = if shared {
         "1 allow-controllers"
@@ -155,7 +190,96 @@ fn exercise_menu(opening: Open) -> Result<()> {
     poll_approved(&mut hooks[0], &mut scope, 1, "snapshot", approval)?;
     cursor.route(&state.navigation, true, None, Some(0));
     let mut pads = [None; 16];
-    if shared {
+    #[cfg(sdl_controllers)]
+    let mut attached = if additional || swapped {
+        use crate::{
+            plugins::native::{Controllers, Factory},
+            viewer::navigation::keyboard::Keyboard,
+        };
+        let (source, sample) = Factory::<Controllers>::virtual_menu_fixture(
+            &root,
+            true,
+            swapped.then_some("Only Start+Y"),
+        )?;
+        let binding = keys[0].menu_keys(&source);
+        let shortcut = if swapped {
+            assert!(binding.is_none());
+            None
+        } else {
+            let binding = binding.ok_or("no companion shortcut")?;
+            assert!(binding.companion);
+            let mut shortcut = Keyboard::new(binding);
+            shortcut.approve(&state.navigation);
+            Some(shortcut)
+        };
+        Some((source, sample, shortcut))
+    } else {
+        None
+    };
+    if additional || swapped {
+        #[cfg(sdl_controllers)]
+        {
+            let (source, sample, shortcut) = attached.as_mut().unwrap();
+            if swapped {
+                // Only Start+Y disables the convenience gesture. A four-button
+                // chord on the second gamepad still disconnects immediately.
+                for buttons in [0, 0x330] {
+                    let pad = sample(source, buttons)?;
+                    assert_eq!(
+                        crate::input::test_menu_report(pad, true, &mut cursor, &state, None, None,),
+                        (buttons, buttons != 0, false)
+                    );
+                }
+            }
+            for buttons in [0, if swapped { 0x8010 } else { 0x330 }] {
+                let pad = sample(source, buttons)?;
+                assert_eq!(serde_json::to_value(pad)?["buttons"], buttons);
+                assert_eq!(
+                    crate::input::test_menu_report(
+                        pad,
+                        true,
+                        &mut cursor,
+                        &state,
+                        None,
+                        shortcut.as_mut()
+                    ),
+                    (0, false, false)
+                );
+                if let Some(shortcut) = shortcut {
+                    assert!(shortcut.deliver(|_, _| panic!("hook events must stay with the hook")));
+                }
+            }
+        }
+    } else if translated {
+        #[cfg(sdl_controllers)]
+        {
+            use crate::plugins::native::{Controllers, Factory};
+            let (mut source, mut sample) =
+                Factory::<Controllers>::virtual_menu_fixture(&root, false, None)?;
+            let mut pulse = Default::default();
+            let no_approval = Viewer::default();
+            let mut denied = Cursor::default();
+            for buttons in [0, 0x330, 0] {
+                let pad = sample(&mut source, buttons)?;
+                if buttons != 0 {
+                    assert_eq!(serde_json::to_value(pad)?["buttons"], 0x8010);
+                }
+                let (forward, request) = crate::input::test_primary_pulse(&mut pulse, &source, pad);
+                assert_eq!(forward, 0, "synthetic buttons escaped to gameplay");
+                if buttons != 0 {
+                    assert!(
+                        request.is_some() && request == drawing.plugins.draws[0].overlay_image()
+                    );
+                }
+                for (c, nav) in [
+                    (&mut cursor, &state.navigation),
+                    (&mut denied, &no_approval.navigation),
+                ] {
+                    assert_eq!(c.route_request(nav, true, None, Some(forward), request), 0);
+                }
+            }
+        }
+    } else if shared {
         // Open on a secondary controller, then navigate on the last slot.
         // The primary may be disconnected throughout the interaction.
         assert!(!captures);
@@ -216,7 +340,8 @@ fn exercise_menu(opening: Open) -> Result<()> {
     assert!(changed > 10000);
     let panel = drawing.plugins.panels.first();
     poll(&mut hooks[0], &mut scope, 5000000, "snapshot")?;
-    for button in [2, 2, 0x1000, 0x1000] {
+    let accept = if swapped { 0x2000 } else { 0x1000 };
+    for button in [2, 2, accept, accept] {
         if shared {
             pads[15] = Some((0, 0));
             cursor.route_pads(&state.navigation, true, panel, &pads, None);
@@ -248,7 +373,13 @@ fn exercise_menu(opening: Open) -> Result<()> {
     cursor.route(&state.navigation, true, None, Some(0));
     assert!(!cursor.capture_pad);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
-    let shortcut = if shared {
+    let shortcut = if translated {
+        "Translated primary Start+Y pulse with no game buttons"
+    } else if swapped {
+        "Only Start+Y on a second virtual controller with swapped faces"
+    } else if additional {
+        "Second virtual controller Start+Select+L1+R1 and last controller stick"
+    } else if shared {
         "Second controller Start+Y and last controller stick"
     } else if local {
         "Local request"
@@ -257,8 +388,45 @@ fn exercise_menu(opening: Open) -> Result<()> {
     } else {
         "Start+Y"
     };
+    let button = if swapped { "B" } else { "A" };
     eprintln!(
-        "{shortcut} opened isolated menu ({changed} changed pixels), Down Down A A toggled visibility, panel closed and revocation suppressed reopening"
+        "{shortcut} opened isolated menu ({changed} changed pixels), Down Down {button} {button} toggled visibility, panel closed and revocation suppressed reopening"
     );
     Ok(())
+}
+
+#[cfg(all(target_os = "linux", sdl_controllers))]
+#[test]
+#[ignore = "requires the isolated keyboard-only overlay package, GL 3.3 and no physical controllers"]
+fn isolated_keyboard_menu_controller() -> Result<()> {
+    use crate::plugins::native::{Controllers, Factory};
+    let root = PathBuf::from(std::env::var("STREAMING_TEST_KEYBOARD_MENU_DIR")?).canonicalize()?;
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = video
+        .window("keyboard menu", W, H)
+        .hidden()
+        .opengl()
+        .build()?;
+    let index = sdl2::render::drivers()
+        .position(|d| d.name == "opengl")
+        .ok_or("no GL driver")?;
+    let mut canvas = window
+        .into_canvas()
+        .index(index as u32)
+        .accelerated()
+        .build()?;
+    canvas.present();
+    let mut drawing = open(&canvas, &root)?;
+    let mut meta = FrameMeta {
+        tags: [1, 1500, 1, 0],
+        ..Default::default()
+    };
+    Factory::<Controllers>::exercise_keyboard_menu(&root, (W, H), || {
+        meta.tags[0] += 1;
+        meta.tags[1] += 1500;
+        let image = screen(&mut canvas, &mut drawing, &meta)?;
+        let focused = drawing.plugins.panels.iter().find(|p| p.focus).cloned();
+        Ok((image, focused))
+    })
 }

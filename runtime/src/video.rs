@@ -2491,8 +2491,8 @@ impl Playback<'_> {
         self.capture.as_ref().map_or(0, |c| c.pad_buttons)
     }
     #[cfg(sdl_controllers)]
-    pub(crate) fn focused_panel(&self) -> Option<&crate::desktop::Panel> {
-        self.capture.as_ref()?.focused_panel()
+    pub(crate) fn desktop_capture(&mut self) -> Option<&mut crate::desktop::Capture> {
+        self.capture.as_mut()
     }
     #[cfg(sdl_controllers)]
     pub fn input_focused(&self) -> bool {

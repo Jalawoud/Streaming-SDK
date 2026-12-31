@@ -553,6 +553,8 @@ impl Factory<Controllers> {
     }
 
     pub fn controllers(self) -> Result<Instance<Controllers>> {
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+        external::bind_controller_shortcut(&self.0);
         let source = self.open(Open::default())?;
         #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         {
@@ -715,6 +717,11 @@ impl Instance<VideoFilter> {
 
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn menu_shortcut(&self) -> Option<streaming_client_input::policy::MenuShortcut> {
+        external::controller_shortcut(self.module())
+    }
+
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn image_digest(&self) -> Option<[u8; 32]> {
         external::image_digest(self.module())

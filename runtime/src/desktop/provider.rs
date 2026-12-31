@@ -451,6 +451,39 @@ pub(crate) struct FocusedEvent {
     now_us: u64,
     viewport: Viewport,
 }
+#[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+impl FocusedEvent {
+    /// Construct a private observer notification or menu-only action.
+    /// There is deliberately no route through SDL, shortcuts or the game.
+    pub(crate) fn menu_key(action: &str, down: bool, (width, height): (u32, u32)) -> Option<Self> {
+        use sdl2::keyboard::Scancode;
+        let code = match action {
+            "open" => Scancode::O,
+            "up" => Scancode::Up,
+            "down" => Scancode::Down,
+            "left" => Scancode::Left,
+            "right" => Scancode::Right,
+            "select" => Scancode::Return,
+            "back" => Scancode::Escape,
+            _ => return None,
+        };
+        Some(Self {
+            base: DesktopEvent {
+                kind: if down { 1 } else { 2 },
+                flags: if action == "open" { WATCH } else { LAYER },
+                modifiers: if action == "open" { 7 } else { 0 },
+                code: code as u32,
+                width,
+                height,
+                ..Default::default()
+            },
+            pressure: 0.,
+            contacts_supported: 0,
+            now_us: unsafe { crate::session::wire::ml_frame_clock() },
+            viewport: Viewport::default(),
+        })
+    }
+}
 #[cfg(all(
     test,
     any(

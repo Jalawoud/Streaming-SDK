@@ -2,6 +2,8 @@
 //! remains responsible for device ownership, focus, stop events and grants.
 mod abi;
 mod bundled;
+mod menu;
+pub use menu::{MENU_OPEN, MenuGesture, MenuPress, MenuPulse, MenuShortcut};
 mod pointer;
 use abi::Table;
 pub use abi::{Frame, Motion, Motors};
@@ -78,6 +80,12 @@ fn active() -> Option<&'static Table> {
         })
         .as_ref()
         .map(|(table, _)| table)
+}
+
+/// An installed policy that owns disconnect also owns the meaning of that
+/// chord. Only negotiate the bundled local menu override for our own chord.
+pub fn bundled_disconnect() -> bool {
+    active().and_then(|t| t.disconnect).is_none()
 }
 
 pub fn disconnect(buttons: u32) -> bool {

@@ -71,6 +71,34 @@ impl Instance<Desktop> {
         !self.watches()
     }
 
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn menu_keys(
+        &self,
+        source: &Instance<Controllers>,
+    ) -> Option<crate::viewer::navigation::keyboard::Binding> {
+        if !self.watches() || !self.extended() {
+            return None;
+        }
+        external::paired_menu(self.module(), source.module(), self.name())
+    }
+
+    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+    pub(crate) fn menu_action(&mut self, action: &str, size: (u32, u32)) -> bool {
+        let mut reports = [crate::desktop::provider::InputReport::default(); 16];
+        for down in [true, false] {
+            let Some(event) = crate::desktop::provider::FocusedEvent::menu_key(action, down, size)
+            else {
+                return false;
+            };
+            // Never turn a generated menu notification into host input.
+            // Return values indicating a transport failure end the route.
+            if !matches!(self.map(&event, &mut reports), -2 | 0) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// It asked for no input of its own, only to see what goes by.
     pub fn watches(&self) -> bool {
         self.module().claims.is_empty()

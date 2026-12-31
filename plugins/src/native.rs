@@ -703,6 +703,11 @@ impl Factory {
         &self.module
     }
 
+    /// Read the string the selected provider will receive at Open.
+    pub fn setting(&self, key: &str) -> Option<&str> {
+        self.config.get(key)?.as_str()
+    }
+
     /// # Safety
     /// Only load trusted native packages implementing the SDK ABI.
     pub unsafe fn prepare(slot: Slot, selection: Selection) -> Result<Self> {
@@ -813,6 +818,14 @@ impl Factories {
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// Inspect a string setting on the exact prepared selection that will
+    /// receive it at Open. A launcher preference can change after selection.
+    pub fn setting<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a Module, &'a str)> {
+        self.list
+            .iter()
+            .filter_map(move |f| Some((f.module(), f.setting(key)?)))
     }
 
     /// A same-suffix video filter supplied by its draw library can copy

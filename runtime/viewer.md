@@ -365,6 +365,10 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
   axis value, slot or device identity. Held buttons remain consumed until
   release. A hotplug or return to focus needs a fresh edge. A previous
   player-one approval cannot authorize shared navigation.
+* The launcher's face button preference swaps Select and Back on every
+  eligible controller. It leaves the physical Start+Y opener, release
+  masks and separately approved raw button samples unchanged. Additional
+  gameplay remapping stays with the gameplay report.
 * Isolated `controller-source/1` providers that see `STREAMING_OPEN_ISOLATED`
   can pulse `STREAMING_PAD_REQUEST_MENU` in player one's `controllers()`
   result instead of synthesizing Start+Y. Release it between requests. The
@@ -375,6 +379,32 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
   it is discarded.
   No approval information flows back to the controller. The request alone
   does not suppress any physical buttons or grant capture.
+* On Windows and Linux, an isolated keyboard-only menu can pair with a
+  controller source from the same active library and an unclaimed keyboard
+  observer sharing its drawing role. The viewer reads the selected draw
+  binding's `shortcut` setting. It recognizes `Start+Select+L1+R1`,
+  `Start+Select`, `Hold Select` and `Hold Start`. Only the paired launcher
+  can approve `allow-panel-keys` for the image, game and shortcut. Start+Y
+  also opens the panel. A generated Ctrl+Alt+Shift+O goes directly to the
+  observer. While the panel owns focus, game input pauses on all controllers
+  and navigation goes to the panel as arrows, Enter and Escape. Reports from
+  these notifications are discarded. No OS key event or pad data is sent.
+* A companion `session-hooks/1` role disables keyboard translation. For
+  controller sources declaring `sandbox_shortcut`, the primary source owns
+  that shortcut on controller one. Only a live shared navigation approval
+  and a separate `allow-panel-shortcut` decision can extend it to controllers
+  2–16. Actions go to the existing hook. `Only Start+Y`, an unknown value,
+  loss of focus, a stale hook or a replacement image disables this extension.
+  Neither answer grants access to raw buttons.
+* Some controllers translate the configured shortcut into a Start+Y pulse.
+  The viewer compares it with the trusted primary attachment and buttons
+  from that same poll. A matching translation becomes a local same-image
+  request and cannot reach the game, even without approval. A physical
+  Start+Y press still needs an approved menu to consume it. Replacing a
+  controller clears its shortcut and repeat state.
+* The bundled four-button disconnect remains available as a 1.5 second hold
+  while an approved shortcut is active. Without approval the normal input
+  policy applies. No shortcut is assembled from more than one controller.
 * To recognize custom shortcuts, add `navigation.buttons` alongside `navigation.menu`.
   This requires explicit approval and works even while the menu is closed. Each
   `viewer/1` snapshot can include `"menu_buttons":[[34,0],[45,48],[59,0]]`.

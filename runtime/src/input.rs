@@ -70,6 +70,10 @@ impl ControllerOptions {
 #[derive(Clone, Copy, Default)]
 pub struct Intent {
     pub face_map: Option<FaceMap>,
+    // Keep the user's local menu convention separate from any additional
+    // gameplay permutation composed during plugin selection.
+    #[cfg(sdl_controllers)]
+    swap_menu_faces: bool,
     pub force: bool,
     native_slot: bool,
     pub background: bool,
@@ -90,6 +94,8 @@ impl From<ControllerOptions> for Intent {
     fn from(options: ControllerOptions) -> Self {
         Self {
             face_map: options.swap_face_buttons.then_some(FaceMap::SWAP),
+            #[cfg(sdl_controllers)]
+            swap_menu_faces: options.swap_face_buttons,
             force: options.force,
             native_slot: false,
             background: options.background,
@@ -294,6 +300,9 @@ impl Sample {
         viewer: &crate::viewer::Viewer,
         focused: bool,
         panel: Option<&crate::desktop::Panel>,
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))] keyboard: Option<
+            &mut crate::viewer::navigation::keyboard::Keyboard,
+        >,
     ) {
         let mut pads = [None; 16];
         let read = |p: Pad| (p.buttons, p.ly);
@@ -301,9 +310,31 @@ impl Sample {
         for (dst, pad) in pads[1..].iter_mut().zip(&self.additional) {
             *dst = pad.map(|p| read(p.state));
         }
+        let mut enabled = focused && self.forward && !self.suppress_shortcuts;
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+        if let Some(keys) = keyboard {
+            // Retain the original samples for all existing leases. Only
+            // the approved keyboard panel sees a generated toggle. A
+            // delayed tap is replayed solely into the gameplay report.
+            let mut game = pads;
+            if keys.adjust(&mut game, enabled, panel) {
+                if self.disconnect && pads.iter().flatten().any(|p| policy::disconnect(p.0)) {
+                    self.disconnect = game.iter().flatten().any(|p| policy::disconnect(p.0));
+                }
+                if let (Some(pad), Some((buttons, _))) = (&mut self.primary, game[0]) {
+                    pad.buttons = buttons;
+                }
+                for (pad, adjusted) in self.additional.iter_mut().zip(&game[1..]) {
+                    if let (Some(pad), Some((buttons, _))) = (pad, adjusted) {
+                        pad.state.buttons = *buttons;
+                    }
+                }
+            }
+        }
+        enabled &= !self.disconnect;
         let captured = cursor.route_pads(
             &viewer.navigation,
-            focused && self.forward && !self.suppress_shortcuts && !self.disconnect,
+            enabled,
             panel,
             &pads,
             self.menu_request.take(),
@@ -383,6 +414,43 @@ impl Sample {
             self.touchpad = None;
         }
     }
+}
+
+#[cfg(all(
+    test,
+    sdl_controllers,
+    any(target_os = "linux", all(windows, target_env = "gnu"))
+))]
+pub(crate) fn test_menu_report(
+    pad: Pad,
+    secondary: bool,
+    cursor: &mut crate::viewer::navigation::Cursor,
+    viewer: &crate::viewer::Viewer,
+    panel: Option<&crate::desktop::Panel>,
+    keys: Option<&mut crate::viewer::navigation::keyboard::Keyboard>,
+) -> (u32, bool, bool) {
+    let mut sample = Sample {
+        forward: true,
+        ..Sample::default()
+    };
+    if secondary {
+        sample.add(Pad::default(), Family::Xbox, false);
+        sample.additional[0] = Some(IndexedPad {
+            state: pad,
+            ..Default::default()
+        });
+    }
+    sample.add(pad, Family::Xbox, false);
+    sample.route_menu(cursor, viewer, true, panel, keys);
+    (
+        if secondary {
+            sample.additional[0].unwrap().state.buttons
+        } else {
+            sample.primary.unwrap().buttons
+        },
+        sample.disconnect,
+        sample.menu_all,
+    )
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1218,8 +1286,54 @@ mod session_pads {
     pub fn gamestream_attributes(family: u8, caps: u16) -> i32 {
         unsafe { ml_pad_attribute_size(family, caps) }
     }
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+    fn legacy_primary() -> (u32, u32) {
+        // SAFETY: consume the trusted SDL snapshot once on the viewer
+        // thread immediately after this source's controller poll.
+        let raw = unsafe { streaming_external_input_primary() };
+        let sdl = streaming_input::sdl::SdlGamepad {
+            buttons: raw as u32,
+            ..Default::default()
+        };
+        ((raw >> 32) as u32, sdl.moonlight().buttons)
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn take_pulse(
+        pulse: &mut policy::MenuPulse,
+        source: &Instance<Controllers>,
+        trusted: (u32, u32),
+        pad: Option<&mut Pad>,
+    ) -> Option<[u8; 32]> {
+        let buttons = pad.as_ref().map_or(0, |p| p.buttons);
+        let shortcut = if buttons == policy::MENU_OPEN {
+            source.menu_shortcut()
+        } else {
+            None
+        };
+        if pulse.translated(shortcut, trusted, buttons) {
+            // Strip the synthetic input even if the paired menu is
+            // disabled, denied or no longer running.
+            pad?.buttons = 0;
+            return source.image_digest();
+        }
+        None
+    }
+
+    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+    pub(crate) fn test_primary_pulse(
+        pulse: &mut policy::MenuPulse,
+        source: &Instance<Controllers>,
+        mut pad: Pad,
+    ) -> (u32, Option<[u8; 32]>) {
+        let request = take_pulse(pulse, source, legacy_primary(), Some(&mut pad));
+        (pad.buttons, request)
+    }
+
     pub struct LocalPads {
         attributes: Option<AttributeSize>,
+        #[cfg(any(target_os = "linux", windows))]
+        pulse: policy::MenuPulse,
         #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         review: Option<sdl::snapshot::legacy::Review>,
         #[cfg(windows)]
@@ -1272,6 +1386,8 @@ mod session_pads {
             Ok(Self {
                 #[cfg(windows)]
                 xinput: XInput::default(),
+                #[cfg(any(target_os = "linux", windows))]
+                pulse: policy::MenuPulse::default(),
                 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 review: match &devices {
                     Devices::Package(p) => sdl::snapshot::legacy::Review::open(p),
@@ -1324,14 +1440,16 @@ mod session_pads {
                     let mut sample = Sample::default();
                     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                     {
-                        // SAFETY: take the trusted SDL snapshot once on the
-                        // same viewer thread as streaming_external_input_focus.
-                        let raw = unsafe { streaming_external_input_primary() };
-                        let sdl = streaming_input::sdl::SdlGamepad {
-                            buttons: raw as u32,
-                            ..Default::default()
-                        };
-                        sample.controls_source = ((raw >> 32) as u32, sdl.moonlight().buttons);
+                        sample.controls_source = legacy_primary();
+                    }
+                    #[cfg(any(target_os = "linux", windows))]
+                    {
+                        sample.menu_request = take_pulse(
+                            &mut self.pulse,
+                            source,
+                            sample.controls_source,
+                            devices[..n].first_mut().map(|p| &mut p.state),
+                        );
                     }
                     for (index, pad) in devices[..n].iter_mut().enumerate() {
                         // Consume the local bit before any disconnect, launch,
@@ -1691,6 +1809,8 @@ mod session_pads {
         pads: LocalPads,
         feed: PadFeed,
         navigation: crate::viewer::navigation::Cursor,
+        #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+        keyboard: std::cell::OnceCell<Option<crate::viewer::navigation::keyboard::Keyboard>>,
         controls_gesture: ControlsGesture,
         haptics: Option<haptics::Endpoint>,
     }
@@ -1728,7 +1848,11 @@ mod session_pads {
                 Self {
                     pads,
                     feed: feed.clone(),
-                    navigation: Default::default(),
+                    navigation: crate::viewer::navigation::Cursor::for_input(
+                        intent.swap_menu_faces,
+                    ),
+                    #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+                    keyboard: Default::default(),
                     controls_gesture: Default::default(),
                     haptics,
                 },
@@ -1746,8 +1870,9 @@ mod session_pads {
             focused: bool,
             buttons: u32,
             viewer: &crate::viewer::Viewer,
-            panel: Option<&crate::desktop::Panel>,
+            desktop: Option<&mut crate::desktop::Capture>,
         ) -> Result<()> {
+            let panel = desktop.as_deref().and_then(|d| d.focused_panel());
             self.pads.focused = focused;
             match &mut self.pads.devices {
                 Devices::Local(Some(pads)) => pads.controls.refresh(&viewer.controllers),
@@ -1774,7 +1899,46 @@ mod session_pads {
                 sample.menu_request = None;
                 sample.primary = sample.primary.map(|_| Pad::default());
             }
-            sample.route_menu(&mut self.navigation, viewer, focused, panel);
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            if let (Some(desktop), Devices::Package(source)) =
+                (desktop.as_deref(), &self.pads.devices)
+            {
+                self.keyboard.get_or_init(|| desktop.keyboard_menu(source));
+            }
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            if let Some(review) = &self.pads.review {
+                self.navigation.attachments(
+                    std::array::from_fn(|slot| {
+                        review.directory.slots[slot].as_ref().map_or(0, |p| p.token)
+                    }),
+                    self.keyboard.get_mut().and_then(Option::as_mut),
+                );
+            }
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            let mut keyboard = self
+                .keyboard
+                .get_mut()
+                .and_then(Option::as_mut)
+                .and_then(|k| k.active(&viewer.navigation).then_some(k));
+            let navigation_focus = focused && !captured;
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            let navigation_focus = navigation_focus
+                && (keyboard.is_none() || desktop.as_deref().is_some_and(|d| d.keyboard_ready()));
+            sample.route_menu(
+                &mut self.navigation,
+                viewer,
+                navigation_focus,
+                panel,
+                #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+                keyboard.as_deref_mut(),
+            );
+            #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+            if let Some(keys) = keyboard
+                && let Some(desktop) = desktop
+                && !keys.deliver(|suffix, action| desktop.keyboard_action(suffix, action))
+            {
+                keys.retire();
+            }
             sample.menu_captured |= captured;
             sample.contribute(focused, buttons);
             if let Some(output) = &mut self.haptics {
@@ -1841,6 +2005,12 @@ mod session_pads {
 pub(crate) use session_pads::SDL_MODULE;
 #[cfg(windows)]
 pub(crate) use session_pads::XINPUT_MODULE;
+#[cfg(all(
+    test,
+    sdl_controllers,
+    any(target_os = "linux", all(windows, target_env = "gnu"))
+))]
+pub(crate) use session_pads::test_primary_pulse;
 #[cfg(sdl_controllers)]
 pub use session_pads::{AttributeSize, Capture, gamestream_attributes, route, status};
 #[cfg(test)]
