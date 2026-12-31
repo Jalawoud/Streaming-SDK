@@ -382,6 +382,27 @@ mod qualification {
     }
 
     #[test]
+    fn periodic_polls_follow_accepted_frames_not_capture_cadence() {
+        let state = Arc::new(State::default());
+        let encoder = encoder(&state);
+        assert!(!encoder.has_pending_output());
+        NOW.set(1000);
+        state.ready.store(true, Ordering::SeqCst);
+        assert_eq!(encoder.encode(image()).unwrap().unwrap().len(), 1);
+        assert!(!encoder.has_pending_output());
+
+        NOW.set(2000);
+        assert!(encoder.encode(image()).unwrap().is_none());
+        assert!(encoder.has_pending_output());
+        assert!(encoder.poll().unwrap().is_empty());
+        assert!(encoder.has_pending_output());
+        state.ready.store(true, Ordering::SeqCst);
+        assert_eq!(encoder.poll().unwrap()[0].timestamp_ns, 2000);
+        assert!(!encoder.has_pending_output());
+        assert!(!state.draining.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn output_poll_wakes_the_media_waiter_even_when_empty() {
         use std::{sync::mpsc, thread};
 

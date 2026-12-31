@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -495,6 +496,8 @@ impl EncoderRegistry {
             .select(&config, &selection, target, &logger, None)
             .map_err(|error| LayerError::Provider("encoder", error.into()))?;
         let registry = self.clone();
+        let output_pending = Arc::new(AtomicBool::new(false));
+        let pending = output_pending.clone();
         let video = VideoLayer::start_with_context(logger, move |context| {
             let logger = context.logger().clone();
             Ok(Runtime {
@@ -504,6 +507,7 @@ impl EncoderRegistry {
                         "This video layer releases its encoder and the caller receives the setup failure.");
                 })?,
                 state: SessionState {
+                    output_pending: pending,
                     registry,
                     config,
                     selection,
@@ -519,7 +523,11 @@ impl EncoderRegistry {
                 },
             })
         })?;
-        Ok(EncoderVideo(video, Arc::new(Mutex::new(None))))
+        Ok(EncoderVideo(
+            video,
+            Arc::new(Mutex::new(None)),
+            output_pending,
+        ))
     }
 
     /// Qualify output for a host capability offer without acquiring stream
@@ -958,7 +966,7 @@ impl std::error::Error for EncoderFailure {
     }
 }
 
-type BackendCall = Box<dyn FnOnce(&mut dyn EncoderSession) + Send>;
+type BackendCall = Box<dyn FnOnce(&mut CheckedSession) + Send>;
 
 struct CheckedSession {
     readiness: OutputReadiness,
@@ -1266,7 +1274,7 @@ impl Backend {
     fn call<R: Send + 'static>(
         &self,
         operation: &'static str,
-        call: impl FnOnce(&mut dyn EncoderSession) -> EncoderResult<R> + Send + 'static,
+        call: impl FnOnce(&mut CheckedSession) -> EncoderResult<R> + Send + 'static,
     ) -> EncoderResult<R> {
         self.worker
             .dispatch(operation, OPERATION_TIMEOUT, |reply| {
@@ -1307,6 +1315,7 @@ fn inconclusive(error: &EncoderError) -> bool {
 }
 
 struct SessionState {
+    output_pending: Arc<AtomicBool>,
     registry: EncoderRegistry,
     config: EncoderConfig,
     selection: EncoderSelection,
@@ -1472,6 +1481,26 @@ impl SessionState {
 }
 
 impl SessionState {
+    // Snapshot the checked ledger after collecting output, not the number of
+    // returned units: a provider can return earlier pictures out of order.
+    // Publish on the video worker before its receipt; a late backend reply
+    // after a timeout must not overwrite a replacement session's state.
+    fn collect<R: Send + 'static>(
+        &self,
+        operation: &'static str,
+        call: impl FnOnce(&mut dyn EncoderSession) -> EncoderResult<R> + Send + 'static,
+    ) -> EncoderResult<R> {
+        let result = self.active()?.call(operation, move |backend| {
+            let value = call(backend)?;
+            Ok((value, !backend.pending.is_empty() || backend.draining))
+        });
+        self.output_pending.store(
+            result.as_ref().map_or(true, |(_, pending)| *pending),
+            Ordering::Release,
+        );
+        result.map(|(value, _)| value)
+    }
+
     fn active(&self) -> EncoderResult<&Backend> {
         self.active.as_ref().ok_or_else(|| {
             EncoderError::new(
@@ -1685,7 +1714,7 @@ impl SessionState {
         let regions = self.registry.regions.as_ref().map(|f| f(&frame));
         let backend = self.active()?;
         let provider_logger = backend.route.provider.logger.clone();
-        match backend.call("encoder.submit", move |backend| {
+        match self.collect("encoder.submit", move |backend| {
             if let Some(regions) = regions {
                 backend.set_regions(frame.sequence(), &regions);
             }
@@ -2033,9 +2062,16 @@ fn collect_output(
 pub struct EncoderVideo(
     VideoLayer<EncoderFrame, Vec<AccessUnit>>,
     Arc<Mutex<Option<ManagedTarget>>>,
+    Arc<AtomicBool>,
 );
 
 impl EncoderVideo {
+    /// Hint for periodic polling after the last encode/poll receipt has been
+    /// observed. Explicit polls, controls and drain never depend on this hint.
+    pub fn has_pending_output(&self) -> bool {
+        self.2.load(Ordering::Acquire)
+    }
+
     pub fn video(&self) -> &VideoLayer<EncoderFrame, Vec<AccessUnit>> {
         &self.0
     }
@@ -2205,7 +2241,7 @@ impl EncoderVideo {
             if state.active.is_none() {
                 state.reopen()?;
             }
-            match state.active()?.call("encoder.poll", |backend| {
+            match state.collect("encoder.poll", |backend| {
                 let mut output = Vec::new();
                 collect_output(backend, &mut output)?;
                 Ok(output)
