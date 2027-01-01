@@ -17,7 +17,24 @@ use streaming_host_sdk::logging::{Diagnostic, Logger};
 /// Built-in diagnostic sources, independent of the application's storage,
 /// signing and worker identities. External providers retain their own IDs.
 pub mod owner {
+    use std::sync::OnceLock;
+
+    /// Fallback for SDK callers that have not installed a host application.
     pub const CORE: &str = "host.runtime.core";
+    static CORE_SOURCE: OnceLock<String> = OnceLock::new();
+
+    /// Called by the runtime with the validated product ID before services start.
+    pub fn install_core_source(project_id: &str) -> Result<(), &'static str> {
+        CORE_SOURCE
+            .set(format!("{project_id}-core"))
+            .map_err(|_| "host core log source already initialized")
+    }
+
+    /// Use the same source for the logger, network audit records and log filters.
+    pub fn core() -> &'static str {
+        CORE_SOURCE.get().map_or(CORE, String::as_str)
+    }
+
     pub const SERVICE: &str = "host.runtime.service";
     pub const CLIENTS: &str = "host.runtime.clients";
     pub const SESSION: &str = "host.session.control";

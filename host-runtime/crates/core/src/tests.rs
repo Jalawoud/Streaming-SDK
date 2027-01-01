@@ -163,7 +163,7 @@ impl Service {
         let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let mut grants = PluginNetworkGrants::default();
         grants.allow_tcp_listen(bind, [Ipv4Addr::LOCALHOST.into()]);
-        let network = host.plugin_network(crate::log_owner::CORE, grants);
+        let network = host.plugin_network(crate::log_owner::core(), grants);
         let server = PairingService::bind(pairing.clone(), host, &network, bind, bind).unwrap();
         Self {
             server,

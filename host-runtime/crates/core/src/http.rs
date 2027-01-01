@@ -329,7 +329,7 @@ impl PairingService {
             network,
             http,
             https,
-            streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE),
+            streaming_host_module_state::diagnostic_logger(crate::log_owner::core()),
         )
     }
 
@@ -482,7 +482,7 @@ impl PairingService {
 
     /// Blocks for one HTTP connection, including any wait for operator approval.
     pub fn serve_http(&self) -> Result<(), Error> {
-        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE);
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::core());
         let result = self
             .http
             .accept()
@@ -492,7 +492,7 @@ impl PairingService {
     }
 
     pub fn serve_https(&self) -> Result<(), Error> {
-        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE);
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::core());
         let result = self
             .https
             .accept()

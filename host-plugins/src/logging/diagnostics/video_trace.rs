@@ -49,7 +49,7 @@ pub(super) struct VideoTrace {
 }
 
 fn warn(cause: &str) {
-    let _ = crate::diagnostic_logger(crate::logging::owner::CORE).log_warning(
+    let _ = crate::diagnostic_logger(crate::logging::owner::core()).log_warning(
         "Video timing trace unavailable",
         cause,
         "The recording is missing or incomplete. Streaming and ordinary diagnostics continue.",

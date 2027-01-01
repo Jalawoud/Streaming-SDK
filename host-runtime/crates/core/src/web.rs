@@ -64,7 +64,7 @@ impl PairingService {
     /// Start the managed service on its already authorized listeners.
     pub fn start(self) -> Result<WebServerLayer, Error> {
         self.start_with_logger(streaming_host_module_state::diagnostic_logger(
-            crate::log_owner::CORE,
+            crate::log_owner::core(),
         ))
     }
 

@@ -200,6 +200,7 @@ fn desktop_grants(
 #[derive(Clone, Copy, Debug)]
 pub struct Application {
     /// Lowercase DNS label for discovery and console assets. Up to 30 bytes, excluding `api`.
+    /// Core diagnostic records use `<id>-core` as their source.
     pub id: &'static str,
     pub name: &'static str,
     pub version: &'static str,
@@ -459,7 +460,7 @@ fn dispatch(
     for bind in [http, https] {
         grants.allow_tcp_listen(bind, peers.iter().copied());
     }
-    let network = host.plugin_network(crate::log_owner::CORE, grants);
+    let network = host.plugin_network(crate::log_owner::core(), grants);
     let pairing = Pairing::open(Path::new(database), |request| {
         eprintln!(
             "Pairing request {} from {}. Enter its ticket and the four digits shown by Moonlight.",
@@ -808,7 +809,7 @@ fn serve_with_operator(
     };
     let logs = init_logs(database)?;
     if let Err(error) = logs.start_diagnostics() {
-        let _ = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE).log_warning(
+        let _ = streaming_host_module_state::diagnostic_logger(crate::log_owner::core()).log_warning(
             "Plugin diagnostics unavailable",
             &error.message,
             "The console cannot show live plugin timings. Streaming and ordinary logs remain available.",
@@ -988,7 +989,7 @@ fn serve_with_operator(
     let core_updates = streaming_host_core::CoreUpdates::new(move |action, argument| {
         modules::run_updates(provider, action, argument)
     });
-    let port_logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE);
+    let port_logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::core());
     #[cfg(moonlight_host)]
     let discovery_logger = streaming_host_module_state::diagnostic_logger("moonlight-discovery");
 
@@ -1072,7 +1073,7 @@ fn serve_with_operator(
                         grants.allow_rtsp_lan(addr, streaming_host_core::lan_netmask);
                     }
                 }
-                let network = host.plugin_network(crate::log_owner::CORE, grants);
+                let network = host.plugin_network(crate::log_owner::core(), grants);
                 let mut moonlight =
                     PairingService::bind(pairing.clone(), host.clone(), &network, http, https)?;
                 if background {
@@ -1375,7 +1376,7 @@ mod tests {
         let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let mut grants = PluginNetworkGrants::default();
         grants.allow_tcp_listen(bind, [Ipv4Addr::LOCALHOST.into()]);
-        let network = host.plugin_network(crate::log_owner::CORE, grants);
+        let network = host.plugin_network(crate::log_owner::core(), grants);
         let pairing = Arc::new(configure_clients(pairing, &host)?);
         let server = PairingService::bind(pairing, host, &network, bind, bind)?;
         let mut stream = TcpStream::connect(server.http_addr())?;

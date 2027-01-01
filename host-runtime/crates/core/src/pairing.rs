@@ -352,7 +352,7 @@ impl Pairing {
             streams: Mutex::default(),
             next_ticket: AtomicU64::new(1),
             notify: Box::new(notify),
-            logger: streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE),
+            logger: streaming_host_module_state::diagnostic_logger(crate::log_owner::core()),
         })
     }
 

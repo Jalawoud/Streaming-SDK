@@ -943,11 +943,11 @@ fn check_stopped(enforcement: streaming_host_services::Enforcement) {
     )
     .for_operation("encoder.check", FailureAction::FailOperation)
     .with_audit_id(enforcement.audit_id().get());
-    let _ = diagnostic_logger(crate::log_owner::CORE).record_warning(warning);
+    let _ = diagnostic_logger(crate::log_owner::core()).record_warning(warning);
 }
 
 fn warn(warning: &str, cause: &str, outcome: &str) {
-    let _ = diagnostic_logger(crate::log_owner::CORE).record_warning(
+    let _ = diagnostic_logger(crate::log_owner::core()).record_warning(
         Warning::new(warning, cause, outcome)
             .for_operation("encoder.check", FailureAction::FailOperation),
     );

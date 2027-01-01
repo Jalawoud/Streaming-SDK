@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Product {
-    /// Lowercase DNS label used for LAN discovery and console assets.
+    /// Lowercase DNS label used for LAN discovery, console assets and core diagnostics.
     pub id: &'static str,
     /// Default host name and common name for a newly provisioned certificate.
     pub name: &'static str,
@@ -29,7 +29,9 @@ impl Product {
         self.validate()?;
         PRODUCT
             .set(self)
-            .map_err(|_| "host application already initialized".into())
+            .map_err(|_| "host application already initialized")?;
+        crate::log_owner::install_core_source(self.id)?;
+        Ok(())
     }
 
     fn validate(&self) -> Result<(), Error> {

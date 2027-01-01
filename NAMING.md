@@ -87,11 +87,16 @@ features and installed providers.
 
 ## Host diagnostics
 
-Use application-neutral IDs for built-in log sources, network audit origins
-and hook names. The [built-in owners](host-plugins/src/logging.rs) include
-`host.runtime.core`, `host.runtime.service`, `host.runtime.clients`,
-`host.session.control`, `host.video.capture`, `host.video.display` and
-`host.video.encoder`. Keep the same ID in diagnostics, log filters and links.
+Installing the host application sets the core log source and network audit
+origin to `<id>-core` using the validated application ID. For example, an
+application with ID `example` writes `plugin="example-core"`. Changing the
+host's display name does not change that ID. SDK callers that have not
+installed a product use `host.runtime.core`.
+
+Other [built-in owners](host-plugins/src/logging.rs) keep stable IDs such as
+`host.runtime.service`, `host.runtime.clients`, `host.session.control`,
+`host.video.capture`, `host.video.display` and `host.video.encoder`.
+Keep the same ID in diagnostics, log filters and links.
 Portable session and media adapters append their instance number. Independently
 registered providers keep their own IDs.
 

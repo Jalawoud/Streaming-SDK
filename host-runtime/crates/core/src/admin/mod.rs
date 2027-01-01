@@ -135,7 +135,7 @@ impl AdminService {
         let handler = console.clone();
         let mut workers = Workers::new(
             Arc::new(AtomicBool::new(false)),
-            streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE),
+            streaming_host_module_state::diagnostic_logger(crate::log_owner::core()),
         );
         workers.start("admin", listener.into_polling()?, move |_, wire, logger| {
             handler.serve(wire, logger, None)
@@ -150,7 +150,7 @@ impl AdminService {
     /// Reconcile enabled integrations on startup and as local libraries change.
     pub fn sync_game_libraries(&self) -> Result<(), Error> {
         let settings = self.console.pairing.config.snapshot()?.value;
-        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE);
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::core());
         for provider in ["steam", "lutris"] {
             let enabled = |key: &str| {
                 settings

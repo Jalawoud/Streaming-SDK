@@ -878,7 +878,7 @@ pub fn run_desktop_worker(
         let bind = SocketAddr::new(local_ip("0.0.0.0".parse()?, setup.peer)?, 0);
         let mut grants = streaming_host_services::PluginNetworkGrants::default();
         grants.allow_rtsp(bind, [setup.peer]);
-        let network = host.plugin_network(crate::log_owner::CORE, grants);
+        let network = host.plugin_network(crate::log_owner::core(), grants);
         stage = WorkerStage::Listener;
         let sessions = Sessions::start(
             bind,
