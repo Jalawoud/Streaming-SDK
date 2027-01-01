@@ -188,7 +188,7 @@ pub(crate) fn check_ingress(pump: impl FnOnce(&StreamIo<'_>) -> i32) {
     let _guard = super::tests::TRANSPORT.lock().unwrap();
     let cancellation = Cancellation::default();
     let progress = ConnectionProgress::default();
-    let link = Link::new(|_| false, || false);
+    let link = Link::new(|_| false, || false, true);
     let _live = link.open();
     let io = StreamIo {
         cancellation: &cancellation,

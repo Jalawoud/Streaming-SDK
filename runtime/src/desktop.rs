@@ -1167,6 +1167,7 @@ fn remapped_keys_release_the_held_destination_once() {
             true
         },
         || false,
+        true,
     );
     let _live = link.open();
     link.use_active(|h| {

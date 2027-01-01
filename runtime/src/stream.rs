@@ -465,6 +465,7 @@ mod tests {
             assert_eq!(options.channels, Some(300));
             assert_eq!(options.bitrate_kbps, Some(7_000_000_000));
             assert_eq!(options.pad.force, cfg!(windows));
+            assert!(!options.no_input);
             assert!(options.decoder_policy.is_none());
             assert!(!options.stereo && !options.stats && !options.launcher_handoff);
         }
@@ -492,6 +493,7 @@ mod tests {
             ["--audio", "--channels=2"],
             ["--audio", "--channel-mask=3"],
             ["--decoder=auto", "--decoder=hardware"],
+            ["--no-input", "--no-input"],
             ["--launch", "--resume"],
             ["--ultra-low-latency", "--fixed-composition-control"],
         ] {
@@ -502,6 +504,7 @@ mod tests {
             "--trace-dir=relative",
             "--pad=2,0,0,1",
             "--desktop=0,0,0,3,0",
+            "--no-input=false",
             "--decoder",
             "--audio=false",
             "--stats=no",
