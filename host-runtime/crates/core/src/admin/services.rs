@@ -233,7 +233,10 @@ impl Console {
                 json!({"drivers": crate::drivers::inventory_with_claims(claims)})
             }
             ("GET", "/api/session/status") => {
-                json!({"status":true,"activeSessions":0,"appRunning":false,"appName":"","paused":false})
+                let status = self.pairing.session_status();
+                json!({"status":true, "activeSessions":status.active_sessions,
+                    "appRunning":status.application.is_some(), "paused":status.paused(),
+                    "appName":status.application.unwrap_or_default()})
             }
             ("GET", "/api/rtsp/sessions" | "/api/webrtc/sessions") => json!({"sessions":[]}),
             ("GET", "/api/history/sessions") => {

@@ -34,6 +34,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("vibesh
 disallowed_methods = "deny"
 
 [features]
+desktop-shell = ["dep:streaming-desktop", "dep:percent-encoding"]
 host-service = ["dep:data-encoding"]
 default = ["bundled", "desktop-text", "session-menu", "multiuser"]
 multiuser = ["dep:streaming-host-multiuser", "dep:streaming-security"]
@@ -42,6 +43,8 @@ desktop-text = ["dep:streaming-redirection"]
 bundled = ["dep:streaming-host-apollo"]
 
 [dependencies]
+streaming-desktop = { path = "../modules/desktop", optional = true }
+percent-encoding = { version = "2", optional = true }
 data-encoding = { version = "2", optional = true }
 streaming-abi = { path = "../abi", default-features = false, features = ["host-managers"] }
 streaming-sdk = { path = "../abi/bindings/rust", features = ["embedded"] }

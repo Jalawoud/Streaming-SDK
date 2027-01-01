@@ -30,6 +30,20 @@ pub struct ApprovalRequest {
     pub peer: IpAddr,
 }
 
+/// A read-only operator view across the registered streaming services. A
+/// retained application has a name even when its last transport has gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionStatus {
+    pub active_sessions: usize,
+    pub application: Option<String>,
+}
+
+impl SessionStatus {
+    pub fn paused(&self) -> bool {
+        self.active_sessions == 0 && self.application.is_some()
+    }
+}
+
 /// Optional narrowing of the normal paired-device policy on the login screen.
 #[cfg(moonlight_host)]
 #[derive(Clone, Copy)]
@@ -519,7 +533,8 @@ impl Pairing {
         attempts
     }
 
-    pub(crate) fn pending(&self) -> Vec<ApprovalRequest> {
+    /// Outstanding approvals only. A notice never holds the approval itself.
+    pub fn pending(&self) -> Vec<ApprovalRequest> {
         let mut pending: Vec<_> = self
             .live()
             .iter()
@@ -1077,6 +1092,37 @@ fn valid_signature(cert: &CertificateDer<'_>, secret: &[u8], signature: &[u8]) -
 }
 
 impl Pairing {
+    /// The desktop provider is selected at listener startup, not by a peer.
+    pub fn system_tray_enabled(&self) -> bool {
+        self.config.snapshot().is_ok_and(|s| {
+            s.value
+                .option("system_tray")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        })
+    }
+
+    pub fn session_status(&self) -> SessionStatus {
+        #[cfg(moonlight_host)]
+        {
+            // Do not hold the launch authorization lock during observation.
+            let services = self
+                .streams
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .collect::<Vec<_>>();
+            let mut status = SessionStatus::default();
+            for service in services {
+                service.observe_status(&mut status);
+            }
+            status
+        }
+        #[cfg(not(moonlight_host))]
+        SessionStatus::default()
+    }
+
     /// Select a non-default starting port on a new configuration. Later starts
     /// use the settings saved by the operator in the console.
     pub fn initialize_port(&self, port: u16) -> Result<(), Error> {

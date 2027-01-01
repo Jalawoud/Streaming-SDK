@@ -62,6 +62,29 @@ impl Sessions {
         })
     }
 
+    pub(crate) fn observe_status(&self, status: &mut crate::SessionStatus) {
+        let name = |app: &Option<library::App>| {
+            app.as_ref()
+                .map_or_else(|| "Desktop".to_owned(), |a| a.name.clone())
+        };
+        for channel in self.channels() {
+            // Reading a tray snapshot must not expire an RTSP reservation or
+            // reap a game. Only PLAY activation counts, never negotiation.
+            let slot = channel.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(active) = slot
+                .as_ref()
+                .filter(|l| l.active && !l.cancelled.load(Ordering::Acquire))
+            {
+                if status.active_sessions == 0 {
+                    status.application = Some(name(&active.app));
+                }
+                status.active_sessions += 1;
+            } else if status.application.is_none() && Arc::ptr_eq(&channel, &self.primary) {
+                status.application = self.paused().as_ref().map(|p| name(&p.app));
+            }
+        }
+    }
+
     pub(crate) fn current_uuid(&self) -> Option<String> {
         let slot = self.lock();
         let paused = self.paused();

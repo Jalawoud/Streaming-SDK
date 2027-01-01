@@ -18,6 +18,7 @@ See [plugin dependencies and authority](plugins.md) for GitHub sources, public A
 | Add plugin management to an existing client | [Plugin manager](plugins/README.md) and [viewer with its own streaming loop](examples/plugin-only) |
 | Complete client, embedded playback or backend CLI | [Client runtime](runtime/README.md) and [standalone player](examples/client) |
 | Complete host, service lifecycle or operator CLI | [Host runtime](host-runtime/README.md) and [minimal executable](host-runtime/src/main.rs) |
+| Native tray, menus and interactive notifications | [Trusted desktop module](modules/desktop) |
 | Host permissions, paired routes, session hooks, capture or encoding | [Streaming host SDK](host/README.md) and [Rust examples](host/examples) |
 | Client rendering, filters, input, sessions, timing or launcher UI | [Client SDK](client/README.md) and [native examples](client/examples) |
 

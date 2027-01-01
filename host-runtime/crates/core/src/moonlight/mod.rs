@@ -2633,6 +2633,36 @@ mod tests {
     }
 
     #[test]
+    fn operator_status_follows_play_pause_and_retirement() {
+        let (_database, pairing) = crate::tests::moonlight_pairing_fixture();
+        assert!(pairing.system_tray_enabled());
+        pairing
+            .config
+            .save(&serde_json::json!({"system_tray":false}), false, None)
+            .unwrap();
+        assert!(!pairing.system_tray_enabled());
+        let (sessions, _) = sessions_fixture();
+        pairing.register_streams(&sessions);
+        reserve_desktop(&sessions, &pairing)
+            .unwrap_or_else(|_| panic!("launch refused"))
+            .sent();
+        assert_eq!(pairing.session_status(), crate::SessionStatus::default());
+        let claim = claim_play(&sessions);
+        assert!(claim.activate());
+        let live = pairing.session_status();
+        assert_eq!(live.active_sessions, 1);
+        assert_eq!(live.application.as_deref(), Some("Desktop"));
+        assert!(!live.paused());
+        let mode = Mode::parse("1280x720x60").unwrap();
+        let display = media::DisplayHold::fixture(mode, sessions.logger.clone());
+        claim.retain_game(&mut None, display, None);
+        drop(claim);
+        assert!(pairing.session_status().paused());
+        assert!(sessions.cancel_paired(Some(1)).is_ok());
+        assert_eq!(pairing.session_status(), crate::SessionStatus::default());
+    }
+
+    #[test]
     fn paired_clients_share_a_paused_session_across_interrupted_resume_and_quit() {
         let (_database, pairing) = crate::tests::moonlight_pairing_fixture();
         let (sessions, _) = sessions_fixture();

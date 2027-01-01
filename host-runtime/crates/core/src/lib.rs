@@ -60,7 +60,7 @@ pub use capture_plugins::CapturePlugins;
 pub use http::PairingService;
 #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 pub use moonlight::extensions::SessionPlugins;
-pub use pairing::{ApprovalRequest, Pairing};
+pub use pairing::{ApprovalRequest, Pairing, SessionStatus};
 pub use streaming_host_module_state::{Manager as PluginManager, PluginSettings};
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use streaming_host_windows_capture::desktop::eligible_input_desktop as eligible_media_desktop;

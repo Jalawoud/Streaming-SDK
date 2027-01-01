@@ -16,6 +16,8 @@ use streaming_host_services::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(all(feature = "desktop-shell", moonlight_host))]
+pub mod desktop;
 mod modules;
 #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 mod portable;
@@ -929,6 +931,8 @@ fn serve_with_operator(
     };
     let stopping = Arc::new(AtomicBool::new(false));
     let (restart, wait) = std::sync::mpsc::sync_channel(1);
+    #[cfg(all(feature = "desktop-shell", moonlight_host))]
+    let mut wait = wait;
     #[cfg(moonlight_host)]
     let handoff = handoff.then(|| {
         let stopping = stopping.clone();
@@ -1142,7 +1146,7 @@ fn serve_with_operator(
             moonlight.http_addr(),
             moonlight.https_addr(),
         );
-        while !stopping.load(Ordering::Acquire) {
+        let mut maintain = || {
             #[cfg(moonlight_host)]
             if !bind.is_loopback() {
                 let port = moonlight.http_addr().port();
@@ -1170,9 +1174,26 @@ fn serve_with_operator(
                     eprintln!("Could not read game integration settings: {error}");
                 }
             }
+        };
+        maintain();
+        #[cfg(all(feature = "desktop-shell", moonlight_host))]
+        if let Some(console) = &console {
+            let desktop = desktop::Host {
+                app,
+                console: console.local_addr(),
+                pairing: &pairing,
+                updates: &core_updates,
+                stopping: &stopping,
+                supervised: supervised || session_providers::supervised(),
+            };
+            if desktop.run(&mut wait, &mut maintain) {
+                continue;
+            }
+        }
+        while !stopping.load(Ordering::Acquire) {
             match wait.recv_timeout(std::time::Duration::from_secs(60)) {
                 Ok(()) => break,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => maintain(),
                 Err(error) => return Err(error.into()),
             }
         }

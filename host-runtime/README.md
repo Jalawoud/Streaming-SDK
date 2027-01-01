@@ -112,3 +112,21 @@ python3 scripts/check-boundaries.py
 
 Linux worker tests use Bubblewrap, FFmpeg and OpenSSL. Device-specific
 and browser tests have separate fixtures and are opt-in.
+
+## Desktop operator provider
+
+Enable `desktop-shell` on `streaming-host-runtime` to use the
+[native desktop SDK](../modules/desktop). This feature is opt-in for an
+embedder. Call `desktop::select(Some(provider))` once before running to replace
+`desktop::bundled`, or `desktop::select(None)` to omit it. The callback receives
+current and previous snapshots and returns a tray view and notices. Menu commands
+are typed, not arbitrary commands or URLs. No UI starts for a discovery-only
+listener, a greeter, Linux root, or a profile with `system_tray` off at listener
+startup. Runtime shutdown and rebind retire the old UI. Supervised hosts omit
+Quit. The service's maintenance timer continues with or without a desktop.
+
+The bundled policy expects console routes `/`, `/library`, `/plugins` and
+`/pair`. An optional `#ticket=N&name=...` fragment on `/pair` is an untrusted
+suggestion for a still-pending ticket. Never approve a ticket from the fragment.
+Older consoles can ignore it. The authenticated session status route uses the
+same PLAY/retained-application observations as the tray.

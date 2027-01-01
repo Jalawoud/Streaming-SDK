@@ -84,7 +84,15 @@ impl CoreUpdates {
         }
     }
 
-    pub(super) fn notices(&self) -> (usize, bool) {
+    /// Check the selected feeds without requesting an install. Busy checks
+    /// share the existing job, whose status is visible in the console.
+    pub fn check(&self) {
+        if let Err(Fault::Unavailable) = self.start("check", None) {
+            warn("The manual check could not start");
+        }
+    }
+
+    pub fn notices(&self) -> (usize, bool) {
         let Ok(state) = self.state.lock() else {
             return (0, true);
         };
