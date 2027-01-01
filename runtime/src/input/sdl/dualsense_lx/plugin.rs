@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 pub const ID: &str = "core.dualsense-guard";
 pub const NAME: &str = "DualSense Stick Guard";
-pub const VERSION: &str = "1.2.2";
+pub const VERSION: &str = "1.2.3";
 pub const DEFAULT_SPEED: u32 = 34;
 pub const MIN_SPEED: u32 = 28;
 pub const MAX_SPEED: u32 = 50;
@@ -437,6 +437,42 @@ impl Detector {
         false
     }
 
+    // Opposite X at nearly constant Y is not sufficient: a deliberate turn
+    // also crosses its mirror image. Require an edge and either a hitch near
+    // center or an abrupt preceding bounce from deep left, on the same track.
+    fn mirrored_snap(&self, end: Point) -> bool {
+        if end.x > 103 || self.last_right.is_none() {
+            return false;
+        }
+        let mut p = end;
+        let mut mirror = false;
+        let mut fast = false;
+        let mut hitch = false;
+        for &prev in self.history.iter().rev() {
+            let dt = p.time.wrapping_sub(prev.time);
+            let age = end.time.wrapping_sub(prev.time);
+            if dt == 0 || dt > 3 * MS || age > 12 * MS || prev.y.abs_diff(end.y) > 8 {
+                break;
+            }
+            if p.x >= EDGE && mirror && prev.x <= 80 && dt <= 2 * MS {
+                return true;
+            }
+            let dx = prev.x.saturating_sub(p.x);
+            if prev.x < 144 && prev.x >= 112 && prev.x.abs_diff(p.x) <= 4 && fast {
+                hitch = true;
+            }
+            fast |= dx >= 18 && u32::from(dx) * 3 * MS >= 2 * self.speed * dt;
+            if age <= 6 * MS && prev.x >= 152 && (255 - prev.x).abs_diff(end.x) <= 20 {
+                mirror = true;
+            }
+            if prev.x >= EDGE && mirror && hitch {
+                return true;
+            }
+            p = prev;
+        }
+        false
+    }
+
     fn push(&mut self, p: Point) {
         let age = |then| p.time.wrapping_sub(then);
         if self.fault.is_some_and(|v| age(v.time) > FOLLOWUP_WINDOW) {
@@ -497,7 +533,7 @@ impl Detector {
             }
             if self.burst.is_some() && p.x < 128 && self.last_right.is_some() {
                 self.fault = Some(p);
-            } else if self.burst.is_none() && self.followup_drop(p) {
+            } else if self.burst.is_none() && (self.followup_drop(p) || self.mirrored_snap(p)) {
                 self.start_burst(p.time);
             }
             if let Some(b) = &mut self.burst {
@@ -630,6 +666,42 @@ mod tests {
             }
             assert_eq!(feed(&mut d, (age + 5) * MS, 53, y), expected);
         }
+    }
+
+    #[test]
+    fn mirrored_swaps_require_a_hitch_or_an_abrupt_rebound() {
+        // Approximate device intervals from the two residual Deck reversals.
+        let run = |points: &[(u32, u8)], vertical: bool| {
+            let mut d = Detector::new(28);
+            let mut time = u32::MAX - 5 * MS;
+            let mut out = 0;
+            for &(half_ms, x) in points {
+                time = time.wrapping_add(half_ms * MS / 2);
+                out = feed(&mut d, time, x, if vertical && x < 110 { 155 } else { 135 });
+            }
+            out
+        };
+        let hitch = [
+            (0, 228),
+            (3, 188),
+            (3, 166),
+            (4, 150),
+            (4, 119),
+            (2, 117),
+            (2, 97),
+        ];
+        let bounce = [(0, 73), (2, 212), (2, 188), (3, 152), (3, 116), (2, 86)];
+        assert_eq!(run(&hitch, false), 0);
+        assert_eq!(run(&bounce, false), 0);
+        assert_eq!(run(&hitch, true), axis(97));
+        assert_eq!(run(&bounce[1..], false), axis(86));
+        assert_eq!(
+            run(
+                &[(0, 228), (3, 188), (3, 166), (4, 150), (4, 119), (2, 97)],
+                false
+            ),
+            axis(97)
+        );
     }
 
     #[test]
