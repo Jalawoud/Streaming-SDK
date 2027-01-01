@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep application identity out of SDK packages, entry points and diagnostics."""
+"""Keep application identity out of SDK packages, entry points, paths and diagnostics."""
 from pathlib import Path
 import argparse
 import json
@@ -89,13 +89,32 @@ diagnostic_id = re.compile(
     r'|\blet\s+(?:log_)?owner\s*=\s*(?:format!\(\s*)?'
     r'|\bconst\s+(?:MODULE_ID|LOG_OWNER)\s*:\s*&str\s*=\s*'
 )
+# Check direct path and diagnostic literals. Protocol tokens, deployed helper
+# filenames and IDs supplied by the embedding app are separate contracts.
+app_name = re.compile(r"tsuki|amaterasu", re.I)
+literal_site = re.compile(
+    r'(?:\b(?:join|with_extension|with_file_name|filePath|Path::new|PathBuf::from|'
+    r'log(?:_\w+)?|trace|debug|info|warn|error|e?println|qWarning|qCritical)!?\(\s*'
+    r'|#\[ignore\s*=\s*|\b(?:origin|SourceName)\s*[:=]\s*\*?|\b\w+\s*/\s*'
+    r'|(?:Write-(?:Warning|Error|Host)|throw)\s+|\$(?:name|path)\s*=\s*)'
+    r"""(?:format!\(\s*)?b?r?#*(['"])([^\n]*?)\1"""
+)
 for path, folders, files in os.walk(root):
     folders[:] = [f for f in folders if f not in {".git", "target", "node_modules"}]
     for name in files:
-        if not name.endswith(".rs"):
+        if not name.endswith((".rs", ".cpp", ".h", ".py", ".ps1", ".cs")):
             continue
         source = Path(path) / name
+        if app_name.search(name):
+            errors.append(f"{source}: application-specific source filename")
         text = source.read_text()
+        if app_name.search(text):
+            for site in literal_site.finditer(text):
+                if app_name.search(site[2]):
+                    line = text.count("\n", 0, site.start()) + 1
+                    errors.append(f"{source}:{line}: application-specific path or diagnostic")
+        if source.suffix != ".rs":
+            continue
         if source == root / "host-plugins/src/logging.rs":
             for owner in re.findall(r'pub const \w+: &str = "([^"]+)"', text):
                 if not re.fullmatch(r"host(?:\.[a-z][a-z0-9-]*){2}", owner) or brand.search(owner):
@@ -137,4 +156,4 @@ for app in args.app:
 
 if errors:
     raise SystemExit("\n".join(errors))
-print("SDK package names, headers and diagnostic IDs verified")
+print("SDK package names, headers, paths and diagnostics verified")

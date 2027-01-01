@@ -44,5 +44,5 @@ the bundled policy used in isolation without opening a device.
 
 ```sh
 cargo build --locked -p streaming-client-input --example input-policy
-python3 -B client/input/test-policy.py target/debug/examples/input-policy /path/to/tsuki
+python3 -B client/input/test-policy.py target/debug/examples/input-policy /path/to/streaming-client
 ```

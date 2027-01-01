@@ -310,7 +310,7 @@ impl Player {
         }
         let path = super::helper_directory()
             .map_err(|_| NO_WORKER)?
-            .join("Amaterasu-Worker.ps1");
+            .join(streaming_host_seat_helpers::WORKER_SCRIPT);
         if !path.is_file() {
             return Err("Install the matching desktop worker beside the Windows host");
         }

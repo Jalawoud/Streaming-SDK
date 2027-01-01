@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -Path @("$PSScriptRoot\ChildDesktop.cs", "$PSScriptRoot\ManagedSeatController.cs") -ReferencedAssemblies System.Windows.Forms,System.Drawing,Microsoft.CSharp,System.Core,System.Security
 $configure = [Amaterasu.ManagedSeatController].GetMethod('ConfigureFirstRun', [Reflection.BindingFlags]'Static,NonPublic')
-$path = 'Software\Amaterasu-ProfileTest-' + [guid]::NewGuid()
+$path = 'Software\StreamingHost-ProfileTest-' + [guid]::NewGuid()
 $root = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
 try {
     $configure.Invoke($null, @($root))

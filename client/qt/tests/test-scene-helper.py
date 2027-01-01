@@ -1,4 +1,4 @@
-"""Exercise the same independent QML helper in Tsuki's Linux display worker and linked launcher."""
+"""Exercise the same independent QML helper in the Linux display worker and linked launcher."""
 import argparse
 import hashlib
 import json
@@ -36,8 +36,8 @@ Window {
 
 
 def test(root, backend, launcher, helper):
-    target = root / "tsuki-launcher"
-    shutil.copy2(backend, root / "tsuki")
+    target = root / launcher.name
+    shutil.copy2(backend, root / backend.name)
     shutil.copy2(launcher, target)
     package = root / "core-plugins"
     package.mkdir()
@@ -55,8 +55,9 @@ def test(root, backend, launcher, helper):
     rcc = Path(subprocess.check_output(["qmake6", "-query", "QT_INSTALL_LIBEXECS"], text=True).strip())
     scene = package / (owner + ".rcc")
     subprocess.run([rcc / "rcc", "--binary", root / "scene.qrc", "-o", scene], check=True)
-    for file in (image, scene, target, root / "tsuki"):
-        print(file.name, hashlib.sha256(file.read_bytes()).hexdigest(), flush=True)
+    for role, file in (("helper", image), ("scene", scene), ("launcher", target),
+                       ("backend", root / backend.name)):
+        print(role, hashlib.sha256(file.read_bytes()).hexdigest(), flush=True)
 
     def run(mode, expect):
         profile = root / mode

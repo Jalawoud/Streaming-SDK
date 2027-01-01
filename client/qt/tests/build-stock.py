@@ -1,4 +1,4 @@
-"""Build unsigned, role-specific client-worker/3 test packages from the Tsuki source root."""
+"""Build unsigned, role-specific client-worker/3 test packages from the client source root."""
 import argparse
 import hashlib
 import os
@@ -15,7 +15,7 @@ def main():
     if sys.platform not in ("linux", "win32"):
         parser.error("this worker qualification supports Linux and Windows")
     if not Path("updates/channels.json").is_file():
-        parser.error("run from the Tsuki source root containing updates/channels.json")
+        parser.error("run from the client source root containing updates/channels.json")
     builder = args.sdk.resolve() / "modules/release"
     if not (builder / "build.py").is_file():
         parser.error("select an SDK tree with modules/release/build.py")

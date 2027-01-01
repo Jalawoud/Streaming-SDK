@@ -1,4 +1,4 @@
-"""Exercise the shared updater on Linux using one or more Tsuki or Amaterasu binaries."""
+"""Exercise the shared updater on Linux using one or more client or host binaries."""
 import argparse
 import hashlib
 import json

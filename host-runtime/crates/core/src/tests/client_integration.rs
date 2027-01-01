@@ -3,22 +3,29 @@ use super::*;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 #[test]
-#[ignore = "requires a local Tsuki checkout, built Linux backend and virtual KWin"]
-fn paired_seats_through_tsuki() -> Result<(), Error> {
+#[ignore = "requires a client multiseat script, built Linux backend and virtual KWin"]
+fn paired_seats_through_client() -> Result<(), Error> {
     run_seats(false)
 }
 
 #[test]
-#[ignore = "requires a local Tsuki checkout, built Linux backend and virtual KWin"]
-fn single_pairing_through_tsuki() -> Result<(), Error> {
+#[ignore = "requires a client multiseat script, built Linux backend and virtual KWin"]
+fn single_pairing_through_client() -> Result<(), Error> {
     run_seats(true)
 }
 
 fn run_seats(single: bool) -> Result<(), Error> {
-    let client = PathBuf::from(std::env::var_os("TSUKI_CHECKOUT").ok_or("Set TSUKI_CHECKOUT")?);
+    let script = std::env::var_os("STREAMING_TEST_MULTISEAT_SCRIPT")
+        .ok_or("Set STREAMING_TEST_MULTISEAT_SCRIPT")?;
+    let binary = PathBuf::from(
+        std::env::var_os("STREAMING_TEST_CLIENT_BINARY")
+            .ok_or("Set STREAMING_TEST_CLIENT_BINARY")?,
+    );
+    // The multiseat fixture uses a client installed under its profile ID.
+    let profile_id = binary.file_name().ok_or("Expected a client executable")?;
     let console = Database::new();
     let isolated = Database::new();
-    let root = console.0.with_extension("tsuki");
+    let root = console.0.with_extension("client");
     std::fs::DirBuilder::new().mode(0o700).create(&root)?;
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
@@ -27,7 +34,7 @@ fn run_seats(single: bool) -> Result<(), Error> {
         }
     }
     let _cleanup = Cleanup(root.clone());
-    let profiles = root.join("config/tsuki");
+    let profiles = root.join("config").join(profile_id);
     std::fs::create_dir_all(&profiles)?;
     let start = |db: &Database, capability| -> Result<WebServerLayer, Error> {
         let mut s = Service::configure(db, |p| {
@@ -107,8 +114,8 @@ fn run_seats(single: bool) -> Result<(), Error> {
         Some(start(&isolated, || Some("isolated"))?)
     };
     let status = std::process::Command::new("python3")
-        .arg(client.join("scripts/test-multiseat.py"))
-        .arg(client.join("target/debug/tsuki"))
+        .arg(script)
+        .arg(binary)
         .arg("--fixture")
         .arg(&root)
         .arg(local.http_addr().port().to_string())

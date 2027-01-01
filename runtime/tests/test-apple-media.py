@@ -1,5 +1,5 @@
 """Exercise the signed Mac library route, including denied and stale activations.
-Run with the Tsuki binary and runtime --lib test executable as positional inputs.
+Run with the client binary and runtime --lib test executable as positional inputs.
 """
 import json
 import os

@@ -112,9 +112,9 @@ namespace Amaterasu {
                 NoRegistration, out library);
             try {
                 var types = new TypeLibConverter().ConvertTypeLibToAssembly(library,
-                    "AmaterasuMstsc.dll", TypeLibImporterFlags.None, new ChildSignIn(),
+                    "StreamingHostMstsc.dll", TypeLibImporterFlags.None, new ChildSignIn(),
                     null, null, null, null);
-                var type = types.GetType("AmaterasuMstsc.IMsRdpClientNonScriptable5", true);
+                var type = types.GetType("StreamingHostMstsc.IMsRdpClientNonScriptable5", true);
                 var prompt = type.GetProperty("AllowPromptingForCredentials");
                 if (prompt == null || prompt.PropertyType != typeof(bool))
                     throw new NotSupportedException("This RDP client cannot disable credential prompts.");
@@ -122,7 +122,7 @@ namespace Amaterasu {
                 if ((bool)prompt.GetValue(client, null))
                     throw new InvalidOperationException("Windows did not disable credential prompts.");
 
-                var events = types.GetType("AmaterasuMstsc.IMsTscAxEvents", true);
+                var events = types.GetType("StreamingHostMstsc.IMsTscAxEvents", true);
                 var method = events.GetMethod("OnDisconnected");
                 int dispatch = method.GetCustomAttribute<DispIdAttribute>().Value;
                 ComEventsHelper.Combine(client, events.GUID, dispatch, disconnected);

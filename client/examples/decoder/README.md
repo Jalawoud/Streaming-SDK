@@ -38,10 +38,10 @@ The [C manager example](select.c) calls `streaming_plugins_decoder_plan` on an a
 The [test script](../../../runtime/tests/test-decoder-policy.py) copies the backend to a private temporary directory, builds the example once and compares trusted and isolated modes using the SDK's 60 bundled H.264 access units at 3840×2160. It checks incompatible choices before opening hardware and hashes actual planar output. `--hardware` additionally requires 60 acquired and released hardware outputs. These runs use no window, stream or installed profile. On Linux, substitute the approved render node.
 
 ```sh
-python3 -B runtime/tests/test-decoder-policy.py /path/to/tsuki
-python3 -B runtime/tests/test-decoder-policy.py /path/to/tsuki --hardware --vaapi=/dev/dri/renderD129
-python3 -B runtime/tests/test-decoder-policy.py /path/to/tsuki --hardware --vaapi=/dev/dri/renderD129 --effects
-python -B runtime/tests/test-decoder-policy.py C:/path/to/tsuki.exe --hardware
+python3 -B runtime/tests/test-decoder-policy.py /path/to/streaming-client
+python3 -B runtime/tests/test-decoder-policy.py /path/to/streaming-client --hardware --vaapi=/dev/dri/renderD129
+python3 -B runtime/tests/test-decoder-policy.py /path/to/streaming-client --hardware --vaapi=/dev/dri/renderD129 --effects
+python -B runtime/tests/test-decoder-policy.py C:/path/to/streaming-client.exe --hardware
 ```
 
 On Linux `--effects` additionally opens two [cooperating drawing plans](../draw/README.md#combine-independent-sampling-plans) on an offscreen desktop GL presenter. This checks hardware decode, matching renderer input, moving frames and submissions. Use the [separate pixel tests](../draw/README.md#verification) to verify the final shaders. For the C manager check add `--manager-lib /path/to/libstreaming_client_plugins.so`.

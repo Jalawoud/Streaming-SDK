@@ -108,7 +108,7 @@ def check(root, executable, host, clip, artifacts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", type=Path)
-    parser.add_argument("host", type=Path, nargs="?", help="also test an Amaterasu host")
+    parser.add_argument("host", type=Path, nargs="?", help="also test a host executable")
     parser.add_argument("clip", type=Path)
     parser.add_argument("artifacts", type=Path)
     args = parser.parse_args()

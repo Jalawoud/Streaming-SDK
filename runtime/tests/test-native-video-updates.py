@@ -14,7 +14,7 @@ from publish import publish
 
 
 def check(tmp, backend, artifacts, decoder):
-    app = tmp / "tsuki"
+    app = tmp / "streaming-client"
     shutil.copy2(backend, app)
     original = hashlib.sha256(app.read_bytes()).digest()
     plugins = tmp / "core-plugins"

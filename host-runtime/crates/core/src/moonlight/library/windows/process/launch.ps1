@@ -17,7 +17,7 @@ $action = $task.Actions.Create(0)
 $action.Path = "$PSHOME\powershell.exe"
 $action.WorkingDirectory = $PSHOME
 $action.Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand WORKER_CODE'
-$name = 'Amaterasu-App-WORKER_ID'
+$name = 'WORKER_CHANNEL'
 $registered = $folder.RegisterTaskDefinition($name, $task, 2, $sid, $null, 3, $null)
 try {
     $seat = [Diagnostics.Process]::GetCurrentProcess().SessionId

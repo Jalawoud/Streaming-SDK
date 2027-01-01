@@ -21,16 +21,19 @@ pub const MODULE: Module = Module {
     validate: |data| unpack(data).map(drop),
 };
 
+// These filenames are part of the signed managed-seat/1 installation layout.
+pub const WORKER_SCRIPT: &str = "Amaterasu-Worker.ps1";
+pub const SEAT_EXECUTABLE: &str = "amaterasu-seat.exe";
 const NAMES: [&str; 7] = [
     "ManagedSeatController.ps1",
     "ManagedSeatController.cs",
     "ChildDesktop.cs",
-    "Amaterasu-Worker.ps1",
-    "amaterasu-seat.exe",
+    WORKER_SCRIPT,
+    SEAT_EXECUTABLE,
     "AmaterasuSeat.addon64",
     "seat-pacing.bin",
 ];
-const PREFIX: &str = "AmaterasuSeat-";
+pub const RELEASE_PREFIX: &str = "AmaterasuSeat-";
 const CONFIG: &str = "streaming-modules.json";
 
 fn valid_pe(data: &[u8], dll: bool) -> bool {
@@ -129,7 +132,7 @@ impl Selection {
 }
 
 fn directory(root: &Path, bytes: &[u8]) -> PathBuf {
-    root.join(format!("{PREFIX}{:x}", Sha256::digest(bytes)))
+    root.join(format!("{RELEASE_PREFIX}{:x}", Sha256::digest(bytes)))
 }
 
 fn lock(path: &Path, directory: bool) -> Result<File> {
@@ -249,7 +252,7 @@ pub fn worker_for_helper(helper: &Path) -> std::io::Result<PathBuf> {
     let staged = parent
         .file_name()
         .and_then(|s| s.to_str())
-        .and_then(|s| s.strip_prefix(PREFIX))
+        .and_then(|s| s.strip_prefix(RELEASE_PREFIX))
         .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let root = if staged {
         parent.parent().ok_or(std::io::ErrorKind::InvalidInput)?

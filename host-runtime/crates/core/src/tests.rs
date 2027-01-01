@@ -2868,7 +2868,7 @@ fn seat_suggestions_and_independent_paired_reservations() {
 }
 
 #[cfg(target_os = "linux")]
-mod tsuki;
+mod client_integration;
 
 #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 #[test]
@@ -3297,7 +3297,7 @@ fn simulated_desktop(
         );
         crate::moonlight::worker::run_desktop_worker(child, host, |p| {
             let p = apollo::install(p);
-            tsuki::disable_capture(&p)?;
+            client_integration::disable_capture(&p)?;
             p.with_client_feature(ClientFeature {
                 capability: || Some("isolated"),
                 ..feature

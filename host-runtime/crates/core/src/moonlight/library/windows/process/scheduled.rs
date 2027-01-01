@@ -34,11 +34,11 @@ fn check(user: &Profile, start: Instant) -> io::Result<()> {
     Ok(())
 }
 
-fn schedule(id: &str, start: Instant) -> io::Result<u32> {
-    let program = include_str!("worker.ps1").replace("WORKER_ID", id);
+fn schedule(channel: &str, start: Instant) -> io::Result<u32> {
+    let program = include_str!("worker.ps1").replace("WORKER_CHANNEL", channel);
     let bytes: Vec<u8> = program.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let script = include_str!("launch.ps1")
-        .replace("WORKER_ID", id)
+        .replace("WORKER_CHANNEL", channel)
         .replace("WORKER_CODE", &data_encoding::BASE64.encode(&bytes));
     let system = std::path::PathBuf::from(command_shell()?);
     let shell = system
@@ -94,8 +94,14 @@ pub(super) fn launch(
     let mut nonce = [0; 16];
     aws_lc_rs::rand::fill(&mut nonce).map_err(|_| denied())?;
     let id = data_encoding::HEXLOWER.encode(&nonce);
-    let name = wide(&format!(r"\\.\pipe\Amaterasu-App-{id}"))?;
-    let event = wide(&format!(r"Local\Amaterasu-App-{id}"))?;
+    // Only the separately installed managed-seat/1 worker has a fixed IPC prefix.
+    let channel = if user.worker.is_some() {
+        format!("Amaterasu-App-{id}")
+    } else {
+        format!("StreamingHost-App-{id}")
+    };
+    let name = wide(&format!(r"\\.\pipe\{channel}"))?;
+    let event = wide(&format!(r"Local\{channel}"))?;
     // SAFETY: single-instance local pipe with no inheritable handles. No
     // bytes are written until its connected reader has been verified.
     let raw = unsafe {
@@ -117,7 +123,7 @@ pub(super) fn launch(
     let root = if let Some(launch) = &user.worker {
         launch(&user.logger, &id)?
     } else {
-        let pid = schedule(&id, start)?;
+        let pid = schedule(&channel, start)?;
         let access = PROCESS_SYNCHRONIZE
             | PROCESS_QUERY_LIMITED_INFORMATION
             | if job.is_some() {

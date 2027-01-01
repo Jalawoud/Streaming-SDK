@@ -1,4 +1,4 @@
-"""SDK client ABI, packaged Tsuki and optional Qt controller layout qualification.
+"""SDK client ABI, packaged client and optional Qt controller layout qualification.
 
 Run with an all-feature client ABI, the backend executable and no physical
 gamepads. Linux uses SDL3 through SDL2-compat and a Qt probe. On Windows pass

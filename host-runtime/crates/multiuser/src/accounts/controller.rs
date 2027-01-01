@@ -38,7 +38,7 @@ pub fn enabled() -> bool {
             [
                 "ManagedSeatController.ps1",
                 "ManagedSeatController.cs",
-                "amaterasu-seat.exe",
+                streaming_host_seat_helpers::SEAT_EXECUTABLE,
                 "ChildDesktop.cs",
             ]
             .iter()

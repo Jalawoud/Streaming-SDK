@@ -199,7 +199,7 @@ fn signed_in_user(session: u32) -> Option<(Sid, String)> {
 }
 
 /// Entry point for the task and for its child on the managed desktop, both
-/// running the plugin's amaterasu-seat.exe.
+/// running the managed-seat helper.
 pub fn helper(args: &[String]) -> Option<i32> {
     let [command, role, fields @ ..] = args else {
         return None;
@@ -566,12 +566,12 @@ fn player_logon(player: &Sid, logon: [u32; 2]) -> Result<OwnedHandle, Stage> {
         MaximumLength: b.len() as u16,
         Buffer: b.as_mut_ptr().cast(),
     };
-    let mut origin = *b"Amaterasu";
+    let mut origin = *b"StreamingHost";
     let mut package_name = *b"MICROSOFT_AUTHENTICATION_PACKAGE_V1_0";
     let origin = text(&mut origin);
     let package_name = text(&mut package_name);
     let source = TOKEN_SOURCE {
-        SourceName: b"Amatrasu".map(|c| c as _),
+        SourceName: b"StrmHost".map(|c| c as _),
         SourceIdentifier: LUID::default(),
     };
     // SAFETY: every pointer refers to a live local or to the request buffer,
@@ -739,13 +739,40 @@ fn limited(full: OwnedHandle, player: &Sid, seat: u32) -> Result<OwnedHandle, St
     .ok_or(Stage::Token)
 }
 
+fn open_worker_log(local_data: &Path) -> std::io::Result<std::fs::File> {
+    let folder = local_data.join("streaming-host");
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join("isolated-desktop.log");
+    let _ = std::fs::rename(&path, folder.join("isolated-desktop.previous.log"));
+    std::fs::File::create(path)
+}
+
+#[test]
+fn worker_log_rotates_in_the_host_directory() -> std::io::Result<()> {
+    use std::io::Write;
+    let root = std::env::temp_dir().join(format!("seat-log-test-{}", std::process::id()));
+    std::fs::create_dir(&root)?;
+    open_worker_log(&root)?.write_all(b"first")?;
+    open_worker_log(&root)?.write_all(b"second")?;
+    let folder = root.join("streaming-host");
+    assert_eq!(
+        std::fs::read(folder.join("isolated-desktop.previous.log"))?,
+        b"first"
+    );
+    assert_eq!(
+        std::fs::read(folder.join("isolated-desktop.log"))?,
+        b"second"
+    );
+    std::fs::remove_dir_all(root)
+}
+
 /// The worker has no console. Keep its warnings, and those of the previous
 /// desktop, in the player's own profile. Impersonation makes Windows apply the
 /// player's file access, so this helper never writes with its own rights.
 fn worker_log(token: &OwnedHandle, env: *const core::ffi::c_void) -> Option<std::fs::File> {
     let mut cursor = env.cast::<u16>();
     // SAFETY: Windows supplied this double-NUL-terminated block.
-    let folder = unsafe {
+    let local_data = unsafe {
         loop {
             let len = (0..).find(|i| *cursor.add(*i) == 0)?;
             if len == 0 {
@@ -755,7 +782,7 @@ fn worker_log(token: &OwnedHandle, env: *const core::ffi::c_void) -> Option<std:
             if let Some((name, value)) = entry.split_once('=')
                 && name.eq_ignore_ascii_case("LOCALAPPDATA")
             {
-                break Path::new(value).join("Amaterasu");
+                break std::path::PathBuf::from(value);
             }
             cursor = cursor.add(len + 1);
         }
@@ -764,12 +791,7 @@ fn worker_log(token: &OwnedHandle, env: *const core::ffi::c_void) -> Option<std:
     if unsafe { ImpersonateLoggedOnUser(token.as_raw_handle()) } == 0 {
         return None;
     }
-    let file = (|| {
-        std::fs::create_dir_all(&folder)?;
-        let path = folder.join("isolated-desktop.log");
-        let _ = std::fs::rename(&path, folder.join("isolated-desktop.previous.log"));
-        std::fs::File::create(path)
-    })();
+    let file = open_worker_log(&local_data);
     // SAFETY: a helper that cannot drop the borrowed identity must not go on.
     if unsafe { RevertToSelf() } == 0 {
         std::process::exit(Stage::Worker as i32);

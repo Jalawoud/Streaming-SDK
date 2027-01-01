@@ -1,4 +1,4 @@
-//! Playback end of the Tsuki viewer_worker offscreen test. Only the device,
+//! Playback end of the client viewer_worker offscreen test. Only the device,
 //! game and samples are synthetic. Every decision comes from the independent
 //! launcher pipe. Each approved plugin runs behind the real worker transport.
 use super::*;
@@ -162,7 +162,7 @@ fn graphs(root: &Path) -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires the Tsuki offscreen viewer_worker launcher and a C11 compiler"]
+#[ignore = "requires the client offscreen viewer_worker launcher and a C11 compiler"]
 fn qt_confirmed_worker_playback() -> Result<()> {
     assert!(std::env::var_os("STREAMING_VIEWER_TEST_RUNTIME").is_some());
     let tmp = tempfile::tempdir()?;

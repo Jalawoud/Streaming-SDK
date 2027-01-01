@@ -1,6 +1,6 @@
 """Exercise the packaged effect and Metal fallback on an awake HDR Mac.
 
-Arguments are a Tsuki executable, a Scaler core-plugins directory and a
+Arguments are a client executable, a Scaler core-plugins directory and a
 length-prefixed HEVC Main 10 PQ 720p60 fixture with 300 frames. The fixture
 has eight equally wide neutral patches across the middle, and a moving
 highlight in the last 100 rows. Keep the Cocoa window visible for this test.

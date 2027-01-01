@@ -1,5 +1,5 @@
 //! Linux, run alone with SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
-//! STREAMING_TEST_PLUGINS=/absolute/path/to/tsuki-plugins/build/out and
+//! STREAMING_TEST_PLUGINS=/absolute/path/to/client-plugins/build/out and
 //! cargo test --lib isolated_draw_plugins -- --ignored --nocapture --test-threads=1.
 //! All provider code runs in SDK workers. Only SDL and the compositor run here.
 use super::*;
@@ -346,7 +346,7 @@ fn overlay(
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
+#[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external client-plugins fixture"]
 fn isolated_draw_plugins() -> Result<()> {
     draw_fixtures(true, false)
 }

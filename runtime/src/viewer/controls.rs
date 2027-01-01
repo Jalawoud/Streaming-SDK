@@ -271,7 +271,7 @@ mod tests {
     // effective game profile. Its final response, followed by EOF, is the
     // only way an approved timing change can close this session.
     #[test]
-    #[ignore = "requires the paired Tsuki viewer_worker timing test"]
+    #[ignore = "requires the paired client viewer_worker timing test"]
     fn qt_launcher_timing() -> Result<()> {
         let case = std::env::var("STREAMING_VIEWER_TEST_CASE")?;
         let expect_close = match case.as_str() {

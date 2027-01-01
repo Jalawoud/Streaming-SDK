@@ -146,7 +146,7 @@ fn exercise(signed: bool) {
     #[cfg(target_os = "linux")]
     let client = if signed && let Some(program) = std::env::var_os("STREAMING_TEST_STUDIO_CLIENT") {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let profiles = root.join("config/tsuki");
+        let profiles = root.join("config/example-client");
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

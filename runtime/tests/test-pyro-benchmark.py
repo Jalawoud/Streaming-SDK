@@ -18,7 +18,7 @@ def test(binary, clip, root):
     plugins = root / "core-plugins"
     plugins.mkdir()
     (root / "portable.dat").touch()
-    player = shutil.copy2(binary.resolve(), root / "tsuki")
+    player = shutil.copy2(binary.resolve(), root / "streaming-client")
     bindings = {
         "video-decode.policy": ("decoder/policy", "decoder"),
         "video-draw.plan": ("draw/plan", "draw/cooperate"),

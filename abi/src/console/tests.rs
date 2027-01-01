@@ -252,7 +252,7 @@ fn signed_releases_remain_pinned_until_close() {
         .unwrap();
     let seat = seat_package();
     let digest = publish(root, &seat::MODULE, &seat, &key);
-    let staged = root.join(format!("AmaterasuSeat-{digest}"));
+    let staged = root.join(format!("{}{digest}", seat::RELEASE_PREFIX));
     let action = br#""update""#;
     assert!(bundled.call("seat.command", action).is_err());
     for reply in [b"false".as_slice(), b"{}", b""] {

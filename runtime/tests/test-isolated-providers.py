@@ -1,7 +1,7 @@
 """Compare real independent provider libraries in native mode and SDK User workers.
 
 Run against the Linux or Windows GNU backend executable with SDL2 development files:
-python3 test-isolated-providers.py PATH/tsuki[.exe]
+python3 test-isolated-providers.py PATH/streaming-client[.exe]
 All fixture files and bindings live in a disposable portable package. No display,
 paired host, controller, audio device or sockets are needed by the providers.
 """

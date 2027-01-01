@@ -40,7 +40,7 @@ Tsuki. Qt 6 Test and qmake are required. The test uses two virtual
 controllers, a disposable profile and the real launcher decision channel.
 
 ```sh
-tsuki=/absolute/path/to/Tsuki
+client=/absolute/path/to/client-checkout
 probe="$(mktemp -d)"
 cargo test --locked --manifest-path runtime/Cargo.toml --lib --no-run \
   --message-format=json-render-diagnostics > "$probe/build.jsonl"
@@ -54,7 +54,7 @@ print(binary)
 PY
 )"
 cd "$probe"
-qmake6 "$tsuki/ui/windows/tests/controller_worker.pro" CONFIG+=release
+qmake6 "$client/ui/windows/tests/controller_worker.pro" CONFIG+=release
 make -j3
 QT_QPA_PLATFORM=offscreen SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy \
   SDL_JOYSTICK_HIDAPI=0 ./controller_worker -v1

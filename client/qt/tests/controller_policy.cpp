@@ -1,7 +1,7 @@
-// Linux, Qt 6 + SDL3. Run with a disposable Tsuki backend binary as argv[1].
+// Linux, Qt 6 + SDL3. Run with a disposable client backend binary as argv[1].
 // Uses the same fixed, anonymous-pad profile as input::profile::tests.
 #include "../controllerpolicy.h"
-#include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -55,8 +55,12 @@ int main(int argc, char **argv) {
   for (const auto *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"})
     assert(qputenv(name, dir.path().toLocal8Bit()));
   assert(QProcess::execute(backend, {"ui-controllers-v1"}) == 0);
-  const auto file = dir.filePath("tsuki/plugins/controller-layout-v1.json");
-  assert(QFile::exists(file));
+  // The backend chooses its own storage ID inside this fresh private profile.
+  QDirIterator layouts(dir.path(), {"controller-layout-v1.json"}, QDir::Files | QDir::NoSymLinks,
+                       QDirIterator::Subdirectories);
+  assert(layouts.hasNext());
+  const auto file = layouts.next();
+  assert(!layouts.hasNext() && file.endsWith("/plugins/controller-layout-v1.json"));
   auto save = [&](bool hidden) {
     QSaveFile out(file);
     assert(out.open(QIODevice::WriteOnly));

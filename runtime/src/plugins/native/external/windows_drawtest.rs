@@ -21,7 +21,7 @@ unsafe extern "C" {
 }
 
 #[test]
-#[ignore = "requires Windows AppContainer, WARP and the external tsuki-plugins fixture"]
+#[ignore = "requires Windows AppContainer, WARP and the external client-plugins fixture"]
 fn isolated_draw_windows() -> crate::control::Result<()> {
     let root = PathBuf::from(
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,

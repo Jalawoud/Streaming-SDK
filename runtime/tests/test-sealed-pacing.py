@@ -40,7 +40,7 @@ def preflight(player, folder, env, policy):
     root = folder / "app"
     plugins = root / "core-plugins"
     plugins.mkdir(parents=True)
-    backend = Path(shutil.copy2(player, root / "tsuki"))
+    backend = Path(shutil.copy2(player, root / "streaming-client"))
     (root / "portable.dat").touch()
     binding = json.loads((SDK / "modules/client/core-vrr/video-pacing.json").read_text())
     binding["id"] = "core.vrr.example"

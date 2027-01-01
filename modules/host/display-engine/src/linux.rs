@@ -1298,7 +1298,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "isolated KWin Virtual-1 in Amaterasu tests/plasma-login.sh"]
+    #[ignore = "isolated KWin Virtual-1 in the host tests/plasma-login.sh"]
     fn plasma_handoff_rebinds_only_the_published_generation() {
         let request = Request {
             connector: 1,

@@ -73,9 +73,9 @@ pub(super) fn inspect(id: String, entry: Entry) -> Status {
                 state,
                 detail,
                 if virtual_display::in_remote_session() == Ok(true) {
-                    "Use a session provisioned with SUNSHINE_REMOTE_IDDCX protocol 3.10+ and the matching AmaterasuDisplay service. Standard RDP uses its own display driver."
+                    "Use a session provisioned with SUNSHINE_REMOTE_IDDCX protocol 3.10+ and the matching display broker service. Standard RDP uses its own display driver."
                 } else {
-                    "Check the Sunshine driver (protocol 3.7+) and the AmaterasuDisplay service. Run Install-DisplayService.ps1 as administrator, then start the host elevated in the presenting session."
+                    "Check the Sunshine driver (protocol 3.7+) and the display broker service. Run Install-DisplayService.ps1 as administrator, then start the host elevated in the presenting session."
                 },
             )
         }

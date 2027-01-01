@@ -95,6 +95,12 @@ and hook names. The [built-in owners](host-plugins/src/logging.rs) include
 Portable session and media adapters append their instance number. Independently
 registered providers keep their own IDs.
 
+Use neutral names for SDK-owned files and temporary launch channels. The
+Windows isolated desktop writes `%LOCALAPPDATA%\streaming-host\isolated-desktop.log`
+as the player and rotates it to `isolated-desktop.previous.log`. Older logs
+stay in place. The separately installed [managed-seat/1 helpers](host-runtime/crates/multiuser/README.md)
+and display broker retain their deployed filenames and IPC names.
+
 Filters match the recorded ID exactly. Older records keep the ID they were
 written with. Changing a diagnostic source does not rename a storage owner,
 a signed package or a caller in a worker protocol.

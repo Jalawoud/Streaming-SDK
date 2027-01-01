@@ -105,7 +105,7 @@ Run this check on Linux with a C compiler and a player built from the same
 checkout. It takes five polling intervals and starts a new application.
 
 ```sh
-STREAMING_TEST_LOCAL_PLAYER=/absolute/path/to/tsuki \
+STREAMING_TEST_LOCAL_PLAYER=/absolute/path/to/streaming-client \
   cargo test --manifest-path runtime/Cargo.toml --lib \
   isolated_native_snapshot_resume_and_rotation -- --ignored --test-threads=1
 ```
@@ -279,13 +279,13 @@ Approving a port permits disclosure of **anything available to that hook**, incl
 Run in a disposable package with a C compiler and SDL2 development files. Use the first line on Linux. Use the second on a noninteractive Windows station. The script builds each provider once and checks the same image in explicit trusted and default isolated executions. It exercises discovery, authorization, audio and data, clock, decoder policy, exact planar hashes, and two filters together and separately.
 
 ```sh
-python3 runtime/tests/test-isolated-providers.py /path/to/tsuki
-python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless
-python3 runtime/tests/test-isolated-providers.py /path/to/tsuki --headless --bindings --rgba
-python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless --bindings --rgba
-python3 runtime/tests/test-isolated-providers.py /path/to/tsuki --headless --measure
-python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless --bindings --measure --measure-stack
-python3 runtime/tests/test-media-peer.py /path/to/tsuki /path/to/streaming-peer-worker
+python3 runtime/tests/test-isolated-providers.py /path/to/streaming-client
+python runtime/tests/test-isolated-providers.py C:/path/to/streaming-client.exe --headless
+python3 runtime/tests/test-isolated-providers.py /path/to/streaming-client --headless --bindings --rgba
+python runtime/tests/test-isolated-providers.py C:/path/to/streaming-client.exe --headless --bindings --rgba
+python3 runtime/tests/test-isolated-providers.py /path/to/streaming-client --headless --measure
+python runtime/tests/test-isolated-providers.py C:/path/to/streaming-client.exe --headless --bindings --measure --measure-stack
+python3 runtime/tests/test-media-peer.py /path/to/streaming-client /path/to/streaming-peer-worker
 ```
 
 `--bindings` checks a same-image API import and a separate library that is deliberately unavailable to the isolated caller. `--rgba` also builds the public [luma monitor](../client/examples/render/README.md), selects it in the player and checks five submitted frames with SDL's dummy output. Use `isolated_rgba_target` below to compare pixels. Run `--rgba` separately from the planar measurement modes so the renderer does not affect timings.
@@ -343,7 +343,7 @@ Use a native thin Mach-O executable with the existing `video-filter-worker/1` bi
 
 One private socket pair carries settings, 56-byte metadata and tightly packed frames for that filter. Activation rotation expires the channel. No extra network, file, audio or input privileges are requested. A failed signature, protocol or deadline retires only that process. Other approved filters retain their order. Local libraries, direct GPU access and sampled overlays are unavailable on this route. Packaged libraries use the separate sealed media route below.
 
-Run `python3 runtime/tests/test-apple-filters.py /absolute/path/to/tsuki` in a fresh developer build. The test creates temporary ad hoc helpers and a disposable portable profile. Signed decoder and renderer helpers process synthetic pictures without a display.
+Run `python3 runtime/tests/test-apple-filters.py /absolute/path/to/streaming-client` in a fresh developer build. The test creates temporary ad hoc helpers and a disposable portable profile. Signed decoder and renderer helpers process synthetic pictures without a display.
 
 ### Sealed media libraries on macOS
 
@@ -377,10 +377,10 @@ The broker requires the filter and selected effect to share the same live channe
 
 Set `STREAMING_DISABLE_VT_METAL=1` to keep output sharing and force the planar filter. `STREAMING_VT_STATS=1` reports retained and downloaded decoder frames and the Metal presentation counts at teardown. Presented feedback is asynchronous and may still be pending for the last frames. For performance tests use `--benchmark-seconds=3` with the hardware decoder and no scanline diagnostics. Count every successful effect after the benchmark start, including the staging blit, worker IPC and GPU completion. Report warmup separately. Check decoded, submitted and applied counts before comparing latencies.
 
-On a visible HDR display, generate a test stream with `python3 runtime/tests/make-apple-hdr.py steps.hevcau` using FFmpeg and libx265. Run `python3 runtime/tests/test-apple-hdr.py /path/to/tsuki /path/to/scaler/core-plugins steps.hevcau`. The test checks Metal presentation feedback, display headroom, eight PQ steps, the HUD path and unapproved and disabled sharing. `STREAMING_METAL_DIAGNOSTICS=1` reads one scanline from the drawable every 60 frames and logs sampled values. Use only with test content. For timing, leave diagnostics off and use `STREAMING_DRAW_TIMINGS=1` to log per-effect callback duration in microseconds. This excludes decode, the paired filter and presentation.
+On a visible HDR display, generate a test stream with `python3 runtime/tests/make-apple-hdr.py steps.hevcau` using FFmpeg and libx265. Run `python3 runtime/tests/test-apple-hdr.py /path/to/streaming-client /path/to/scaler/core-plugins steps.hevcau`. The test checks Metal presentation feedback, display headroom, eight PQ steps, the HUD path and unapproved and disabled sharing. `STREAMING_METAL_DIAGNOSTICS=1` reads one scanline from the drawable every 60 frames and logs sampled values. Use only with test content. For timing, leave diagnostics off and use `STREAMING_DRAW_TIMINGS=1` to log per-effect callback duration in microseconds. This excludes decode, the paired filter and presentation.
 
 The signed offscreen launcher scene is packaged separately by Tsuki. Direct render-device sharing remains unavailable. A bare dylib is refused. An explicit Diagnostics opt-out permits trusted native libraries with full access and refuses .media workers. The built-in application policies remain linked on macOS. They are separate from the signed external providers. App Sandbox alone does not establish publisher trust, isolate arbitrary application secrets already given to a role or qualify shared storage across versions of one identity.
 
-Run `python3 runtime/tests/test-connected-review.py /path/to/tsuki` and `python3 runtime/tests/test-apple-filters.py /path/to/tsuki`. Build the runtime test executable with `cargo test --manifest-path runtime/Cargo.toml --lib --no-run` and pass its path as the second argument to `python3 runtime/tests/test-apple-media.py /path/to/tsuki /path/to/runtime-test`. The last suite uses a synthetic controller and in-memory PCM samples.
+Run `python3 runtime/tests/test-connected-review.py /path/to/streaming-client` and `python3 runtime/tests/test-apple-filters.py /path/to/streaming-client`. Build the runtime test executable with `cargo test --manifest-path runtime/Cargo.toml --lib --no-run` and pass its path as the second argument to `python3 runtime/tests/test-apple-media.py /path/to/streaming-client /path/to/runtime-test`. The last suite uses a synthetic controller and in-memory PCM samples.
 
-Run `python3 runtime/tests/test-sealed-pacing.py /path/to/runtime-test --player /path/to/tsuki` on macOS for sealed pacing preflight, callback and fault tests. The same test without `--player` on Linux exercises the framing, broker and cleanup in a User worker. It cannot verify Apple bundle loading, code signatures or App Sandbox enforcement.
+Run `python3 runtime/tests/test-sealed-pacing.py /path/to/runtime-test --player /path/to/streaming-client` on macOS for sealed pacing preflight, callback and fault tests. The same test without `--player` on Linux exercises the framing, broker and cleanup in a User worker. It cannot verify Apple bundle loading, code signatures or App Sandbox enforcement.

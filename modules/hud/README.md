@@ -49,5 +49,5 @@ restores packaged text for that session while retaining its validated layout.
 
 Run `bash scripts/check-sdl-hud.sh` to verify live-sample formatting and both
 SDL and Vulkan pixel paths in memory. On Linux, run
-`python3 -B runtime/tests/test-hud-update.py /path/to/tsuki` to sign
+`python3 -B runtime/tests/test-hud-update.py /path/to/streaming-client` to sign
 a temporary provider and check selection and rollback against the same player.

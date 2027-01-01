@@ -1,8 +1,10 @@
-param([ValidatePattern('^[a-f0-9]{32}$')][string]$WorkerId='WORKER_ID')
+param([ValidatePattern('^[a-f0-9]{32}$')][string]$WorkerId)
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }
-$pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "Amaterasu-App-$WorkerId",
+# Only the separately shipped managed-seat/1 worker receives -WorkerId.
+$channel = if ($PSBoundParameters.ContainsKey('WorkerId')) { "Amaterasu-App-$WorkerId" } else { 'WORKER_CHANNEL' }
+$pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $channel,
     [IO.Pipes.PipeDirection]::In, [IO.Pipes.PipeOptions]::Asynchronous,
     [Security.Principal.TokenImpersonationLevel]::Anonymous)
 try {
@@ -28,6 +30,6 @@ foreach ($entry in $data.environment) {
     $info.EnvironmentVariables[$pair[0]] = $pair[1]
 }
 if (!$child.Start()) { exit 1 }
-$ready = [Threading.EventWaitHandle]::new($true, 'ManualReset', "Local\Amaterasu-App-$WorkerId")
+$ready = [Threading.EventWaitHandle]::new($true, 'ManualReset', "Local\$channel")
 $child.WaitForExit()
 exit $child.ExitCode

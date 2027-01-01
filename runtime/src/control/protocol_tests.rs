@@ -330,7 +330,7 @@ fn studio_worker_reservation() -> Result<()> {
     let phase = std::env::var("STREAMING_TEST_REVIEW_PHASE")?;
     let port: u16 = std::env::var("STREAMING_TEST_REVIEW_PORT")?.parse()?;
     assert!(matches!(phase.as_str(), "launch" | "resume" | "withdrawn"));
-    let _app = crate::Application::new("Tsuki", "tsuki").initialize()?;
+    let _app = crate::Application::new("Test client", "example-client").initialize()?;
     let endpoint = Endpoint(format!("127.0.0.1:{port}").parse()?);
     let paired = Paired::open(endpoint)?;
     let image = std::fs::read(std::env::var_os("STREAMING_TEST_REVIEW_IMAGE").unwrap())?;

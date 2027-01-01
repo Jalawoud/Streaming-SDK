@@ -244,10 +244,10 @@ application. From the SDK root, create a new configuration in an existing
 private directory. Pass only the module IDs that this publisher may update.
 
 ```sh
-python3 -B modules/feed.py /opt/tsuki/tsuki publisher.pub.pem \
-  https://updates.example.org/core /private/tsuki/modules.json client.device.redirection
-python3 -B modules/feed.py /opt/amaterasu/vibeshine-core publisher.pub.pem \
-  https://updates.example.org/core /private/amaterasu/modules.json host.management.console host.input.pointer --allow-code
+python3 -B modules/feed.py /opt/client/streaming-client publisher.pub.pem \
+  https://updates.example.org/core /private/client/modules.json client.device.redirection
+python3 -B modules/feed.py /opt/host/streaming-host publisher.pub.pem \
+  https://updates.example.org/core /private/host/modules.json host.management.console host.input.pointer --allow-code
 ```
 
 The helper refuses to overwrite an existing file. Use `--allow-code` only
@@ -263,7 +263,7 @@ For example, publish a console release to the staging directory corresponding
 to the URL printed for `host.management.console`, then serve that tree under the HTTPS base.
 
 ```sh
-python3 -B modules/web-console/pack.py /build/amaterasu/web/dist console.web
+python3 -B modules/web-console/pack.py /build/host/web/dist console.web
 python3 -B modules/publish.py /srv/core/host.management.console/any/web-console/1 \
   /private/signing/console.pem console.web host.management.console web-console/1 any 0.1.1
 ```
@@ -382,7 +382,7 @@ Publish the digest file before replacing `latest.json`. The signing tool uses Op
 cargo test --workspace --all-features --locked
 cargo build --locked -p streaming-input --example input-map
 python3 -B test-input.py target/debug/examples/input-map
-python3 -B smoke.py /path/to/tsuki /path/to/vibeshine-core ../runtime/assets/sweep-720p.h264au out
+python3 -B smoke.py /path/to/streaming-client /path/to/streaming-host ../runtime/assets/sweep-720p.h264au out
 ```
 
 To test only the client, omit the host executable, for example `python3 -B smoke.py ../examples/client/target/debug/standalone-client ../runtime/assets/sweep-720p.h264au out`. Use an ordinary Cargo build for this test. Client-only checks use the decoder, pacing and repair artifacts. The combined command uses all four Linux artifacts built above, glibc loader diagnostics, temporary keys and a local repository. It checks actual library loads, H.264 encoding, video playback fixtures, rejection of invalid releases, rollback and unchanged executable hashes.

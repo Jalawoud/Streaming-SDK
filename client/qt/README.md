@@ -191,7 +191,7 @@ exercises the local stream and public-protocol validators.
 project="$PWD/client/qt/tests/stock_launcher.pro"
 mkdir stock-launcher-build
 (cd stock-launcher-build && qmake6 "$project" && make)
-python3 -B client/qt/tests/test-stock-launcher.py /absolute/path/to/tsuki \
+python3 -B client/qt/tests/test-stock-launcher.py /absolute/path/to/streaming-client \
     stock-launcher-build/stock-launcher
 ```
 
@@ -223,8 +223,8 @@ the matching launcher and the usual Linux scene sandbox dependencies.
 project="$PWD/client/qt/tests/scene_helper.pro"
 mkdir scene-helper-build
 (cd scene-helper-build && qmake6 "$project" && make)
-python3 -B client/qt/tests/test-scene-helper.py /path/to/tsuki \
-    /path/to/tsuki-launcher scene-helper-build/libfixture-policy.so
+python3 -B client/qt/tests/test-scene-helper.py /path/to/streaming-client \
+    /path/to/streaming-client-launcher scene-helper-build/libfixture-policy.so
 ```
 
 ### Launcher actions
@@ -355,7 +355,7 @@ the SDK root, run the following with a fresh output directory.
 project="$PWD/client/qt/launcher_input.pro"
 mkdir launcher-input-build
 (cd launcher-input-build && qmake6 "$project" && make)
-STREAMING_CORE_SANDBOX=off python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/tsuki
+STREAMING_CORE_SANDBOX=off python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/streaming-client
 ```
 
 Use `modules/publish.py` with the resulting `libstreaming_launcher_input.so`,

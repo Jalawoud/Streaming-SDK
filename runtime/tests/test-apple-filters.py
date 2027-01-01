@@ -1,4 +1,4 @@
-"""Run a disposable, noninteractive Tsuki backend with signed Apple App Sandbox workers."""
+"""Run a disposable, noninteractive client backend with signed Apple App Sandbox workers."""
 import hashlib
 import json
 import os

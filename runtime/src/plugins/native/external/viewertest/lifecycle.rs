@@ -79,7 +79,7 @@ fn wait_for_close(hook: &mut Hook, action: &str, stop: &AtomicBool) {
 }
 
 #[test]
-#[ignore = "requires the paired Tsuki viewer_worker test and C11 compiler"]
+#[ignore = "requires the paired client viewer_worker test and C11 compiler"]
 fn qt_worker_session_commands() -> Result<()> {
     let case = std::env::var("STREAMING_VIEWER_TEST_CASE")?;
     let (op, decision) = case.split_once('-').ok_or("missing viewer test decision")?;
