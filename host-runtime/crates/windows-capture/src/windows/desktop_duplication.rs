@@ -147,18 +147,21 @@ impl DesktopDuplication {
         })?;
         let device = device.ok_or(CaptureError::new("D3D11 did not return a capture device"))?;
         let context = context.ok_or(CaptureError::new("D3D11 did not return a capture context"))?;
-        let (duplication, dxgi_format, pixel_format) = if hdr.is_some() {
-            (
-                duplicate_hdr(&output, &device)?,
-                DXGI_FORMAT_R16G16B16A16_FLOAT,
-                PixelFormat::Rgba16Float,
-            )
+        let duplication = if hdr.is_some() {
+            duplicate_hdr(&output, &device)?
         } else {
-            (
-                duplicate(&output, &device, &logger)?,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                PixelFormat::Bgra8,
-            )
+            let sdr = duplicate(&output, &device, &logger)?;
+            // The mode can describe an FP16 desktop even though a BGRA-only
+            // request converts some or all frames. Explicitly request linear
+            // textures on this output so the format stays fixed across presents.
+            // SAFETY: the duplication is live and the descriptor is returned by value.
+            if native && unsafe { sdr.GetDesc() }.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+            {
+                drop(sdr);
+                duplicate_hdr(&output, &device)?
+            } else {
+                sdr
+            }
         };
         // SAFETY: the duplication interface is live and returns its mode descriptor by value.
         let description = unsafe { duplication.GetDesc() };
@@ -168,6 +171,15 @@ impl DesktopDuplication {
             ));
         }
         let mode = description.ModeDesc;
+        // Some drivers supply linear scRGB on an HDR monitor even for BGRA
+        // requests. Keep that texture native and let the encoder convert to
+        // the requested SDR transfer. CPU readback still requires packed BGRA.
+        let (dxgi_format, pixel_format) =
+            if hdr.is_some() || (native && mode.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+                (DXGI_FORMAT_R16G16B16A16_FLOAT, PixelFormat::Rgba16Float)
+            } else {
+                (DXGI_FORMAT_B8G8R8A8_UNORM, PixelFormat::Bgra8)
+            };
         if mode.Width == 0 || mode.Height == 0 || (hdr.is_none() && mode.Format != dxgi_format) {
             return Err(CaptureError::new(
                 "Desktop Duplication did not provide the requested capture layout",
@@ -334,6 +346,9 @@ impl Session {
         let frame = if self.native {
             let (pixel, color) = match &mut self.hdr {
                 Some(hdr) => (PixelFormat::Rgba16Float, hdr.current()?.color()),
+                None if self.layout.Format == DXGI_FORMAT_R16G16B16A16_FLOAT => {
+                    (PixelFormat::Rgba16Float, SDR_COLOR)
+                }
                 None => (PixelFormat::Bgra8, SDR_COLOR),
             };
             self.idle.remember(&copy.target, pixel, color);
@@ -409,6 +424,22 @@ impl Session {
             || description.ArraySize != 1
             || description.SampleDesc != self.layout.SampleDesc
         {
+            let _ = self.logger.record_warning(
+                Warning::new(
+                    "DXGI desktop texture changed",
+                    &format!(
+                        "Acquired {}x{} format {}, expected {}x{} format {}",
+                        description.Width,
+                        description.Height,
+                        description.Format.0,
+                        self.layout.Width,
+                        self.layout.Height,
+                        self.layout.Format.0
+                    ),
+                    "The frame is discarded before copying.",
+                )
+                .for_operation("capture.frame", FailureAction::FailOperation),
+            );
             return Err(CaptureError::new(
                 "The acquired desktop texture differs from the pinned capture layout",
             ));
