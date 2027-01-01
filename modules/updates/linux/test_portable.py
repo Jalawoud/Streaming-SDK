@@ -14,6 +14,14 @@ def verify(source, root):
         assert z.testzip() is None
         info = json.loads(z.read("setup.json"))
         assert info["target"] == "linux-x64" and info["portable"]
+        if info["product"] == "Amaterasu" and not info["preview"]:
+            # A release must boot from its signed objects, even when the host
+            # system has no copies of the application's private libraries.
+            files = info["files"]
+            assert "host/signed/vibeshine-core/release.json" in files
+            assert "runtime/lib/libfuse3.so.4" in files
+            assert "runtime/lib/libnuma.so.1" in files
+            assert not any(name.startswith("runtime/lib/libstreaming_") for name in files)
         wizard = []
         for line in z.read("runtime.lst").decode().splitlines():
             digest, size, path = line.split(" ", 2)

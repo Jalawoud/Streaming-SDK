@@ -17,7 +17,7 @@ def needed(path):
     return re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
 
 
-def runtime(usr, product, files, executables, scratch, compact_libs=None):
+def runtime(usr, product, files, executables, scratch, compact_libs=None, private_libraries=None):
     usr = usr.resolve(strict=True)
     lib = usr / "lib"
     # Only substitute the two ABI-matched libraries from the product build.
@@ -31,6 +31,12 @@ def runtime(usr, product, files, executables, scratch, compact_libs=None):
             if f"Library soname: [{soname}]" not in dynamic:
                 raise ValueError(f"Wrong runtime ABI for {soname}")
             overrides["lib/" + soname] = source
+    # A verified module group resolves its own libraries in a private
+    # directory at runtime. Only its members can use those providers.
+    private_libraries = private_libraries or {}
+    if not private_libraries.keys() <= set(files.values()):
+        raise ValueError("Private libraries must be bundled with the application")
+    provided = set(private_libraries.values())
     paths = {}
     pending = []
 
@@ -51,7 +57,10 @@ def runtime(usr, product, files, executables, scratch, compact_libs=None):
 
     def closure():
         while pending:
-            for name in needed(pending.pop()):
+            source = pending.pop()
+            for name in needed(source):
+                if source in private_libraries and name in provided:
+                    continue
                 if (lib / "pulseaudio" / name).is_file():
                     add("lib/" + name, lib / "pulseaudio" / name)
                 elif (lib / "libproxy" / name).is_file():

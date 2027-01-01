@@ -51,7 +51,7 @@ def solid(archive, member, names, files, index, executables):
 
 
 def build(output, product, version, description, files, executables, check, *, preview=False, prerelease=False, scene=None,
-          runtime_usr=None, target=None, previous_preview=None, compact_libs=None):
+          runtime_usr=None, target=None, previous_preview=None, compact_libs=None, private_libraries=None):
     if not re.fullmatch(r"[A-Za-z]+", product) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Expected a product name and three-part version")
     if not {"launch", "icon.png", *executables, check[0]} <= files.keys():
@@ -64,7 +64,7 @@ def build(output, product, version, description, files, executables, check, *, p
         if runtime_usr:
             import portable
             files, executables = dict(files), set(executables)
-            bootstrap_files = portable.runtime(runtime_usr, product, files, executables, Path(folder).resolve(), compact_libs)
+            bootstrap_files = portable.runtime(runtime_usr, product, files, executables, Path(folder).resolve(), compact_libs, private_libraries)
             portable.bootstrap(tmp, target or Path(folder).resolve() / "cargo")
         else:
             subprocess.run(["cc", "-Os", "-s", "-fPIE", "-pie", "-Wl,-z,relro,-z,now",
