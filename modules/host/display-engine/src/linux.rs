@@ -11,6 +11,7 @@ use std::{
     fmt, io,
     rc::Rc,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -97,7 +98,12 @@ impl Applied {
     }
 }
 
+// The display worker retains the owner's rollback state until it releases the
+// broker lease, including when verification fails after a partial apply.
+type Owner = Arc<Mutex<Native>>;
+
 pub struct Session {
+    owner: Option<Owner>,
     desktop: Desktop,
     logger: Logger,
     stop: Option<Sender<()>>,
@@ -145,17 +151,21 @@ impl Session {
             mode: self.applied.mode,
             ..self.request
         };
-        let applied = native::prepare(
-            request,
-            &stop,
-            Layout::Monitor,
-            &mut Default::default(),
-            Some(false),
-            &mut Default::default(),
-        )?;
+        let mut owner = self
+            .owner
+            .as_ref()
+            .ok_or(Failure::Grant)?
+            .lock()
+            .map_err(|_| Failure::Worker)?;
+        if !matches!(owner.desktop, Desktop::Pending) {
+            return Err(Failure::Grant);
+        }
+        owner.desktop = desktop.clone();
+        let applied = owner.apply(request, &stop)?;
         if applied.mode != request.mode || desktop.retired() {
             return Err(Failure::Unverified);
         }
+        self.applied = applied;
         self.desktop = desktop;
         Ok(())
     }
@@ -315,20 +325,20 @@ pub fn prepare_hdr(
     logger: Logger,
     cancelled: impl Fn() -> bool,
 ) -> Completion<Result<Session, Failure>> {
-    // A greeter must acquire its own connector. Never fall back to another
-    // desktop's existing frames or apply the user's exclusive layout.
+    // Reserve the eventual owner layout, but only extend the sign-in screen.
     let desktop = Desktop::current();
-    if matches!(desktop, Desktop::Plasma(_)) {
-        return prepare_monitor(request, Some(false), logger, cancelled);
-    }
+    let greeter = matches!(desktop, Desktop::Plasma(_));
+    let hdr = if greeter { Some(false) } else { hdr };
     prepare_with(
         request,
-        manage,
+        manage || greeter,
         logger,
         cancelled,
         Native {
             desktop,
-            layout: if exclusive {
+            layout: if greeter && !manage {
+                Layout::Monitor
+            } else if exclusive {
                 Layout::Exclusive
             } else {
                 Layout::Extended
@@ -364,6 +374,9 @@ pub fn prepare_monitor(
 }
 
 trait Backend: Send + 'static {
+    fn owner(&self) -> Option<Owner> {
+        None
+    }
     fn desktop(&self) -> Desktop {
         Desktop::Inherited
     }
@@ -398,7 +411,27 @@ struct Native {
     hdr: Option<bool>,
     color_restore: RefCell<compositor::ColorRestore>,
 }
+impl Native {
+    fn initial_layout(&self) -> Layout {
+        if matches!(self.desktop, Desktop::Plasma(_)) {
+            Layout::Monitor
+        } else {
+            self.layout
+        }
+    }
+}
+
 impl Backend for Native {
+    fn owner(&self) -> Option<Owner> {
+        matches!(self.desktop, Desktop::Plasma(_)).then(|| {
+            Arc::new(Mutex::new(Native {
+                desktop: Desktop::Pending,
+                layout: self.layout,
+                hdr: self.hdr,
+                ..Native::default()
+            }))
+        })
+    }
     fn desktop(&self) -> Desktop {
         self.desktop.clone()
     }
@@ -406,10 +439,10 @@ impl Backend for Native {
         compositor::preflight(stop)
     }
     fn requires_owned(&self) -> bool {
-        self.layout == Layout::Monitor
+        self.initial_layout() == Layout::Monitor
     }
     fn topology_reuse(&self, manage: bool) -> ResourceReuse {
-        if self.requires_owned() {
+        if self.layout == Layout::Monitor {
             // Only the output-specific claim below is needed. This path
             // cannot run the layout transaction that disables other screens.
             return ResourceReuse::Independent;
@@ -441,7 +474,7 @@ impl Backend for Native {
         native::prepare(
             request,
             stop,
-            self.layout,
+            self.initial_layout(),
             &mut self.disabled.borrow_mut(),
             self.hdr,
             &mut self.color_restore.borrow_mut(),
@@ -531,7 +564,9 @@ fn prepare_with(
     let deadline = Instant::now() + PREPARE_LIMIT;
     let worker_logger = logger.clone();
     let desktop = backend.desktop();
-    let worker_desktop = desktop.clone();
+    let owner = backend.owner();
+    let worker_owner = owner.clone();
+    let mut worker_desktop = desktop.clone();
     let worker = thread::Builder::new()
         .name("virtual-screen-display".into())
         .spawn(move || {
@@ -558,6 +593,12 @@ fn prepare_with(
                 && let Some((route, applied)) = running
             {
                 while stopping.recv().is_ok() {
+                    if let Some(owner) = &worker_owner {
+                        let owner = owner.lock().unwrap_or_else(|e| e.into_inner());
+                        if matches!(owner.desktop, Desktop::Published(_)) {
+                            worker_desktop = owner.desktop.clone();
+                        }
+                    }
                     if route != Route::Owned || hdr != Some(false) || worker_desktop.retired() {
                         continue;
                     }
@@ -577,6 +618,15 @@ fn prepare_with(
                         );
                     }
                 }
+            }
+            if let Some(owner) = worker_owner {
+                let owner = owner.lock().unwrap_or_else(|e| e.into_inner());
+                restore_setting(&worker_logger, "Desktop color restoration failed", || {
+                    owner.restore_color()
+                });
+                restore_setting(&worker_logger, "Monitor restoration failed", || {
+                    owner.restore_outputs()
+                });
             }
             drop(scope);
             let _ = finished.send(());
@@ -598,6 +648,7 @@ fn prepare_with(
     match received {
         Ok(Completion { result, decision }) => Completion {
             result: result.map(|(route, applied)| Session {
+                owner,
                 logger,
                 desktop,
                 stop: Some(stop),
@@ -781,6 +832,7 @@ mod tests {
     type ReleaseGate = Arc<(Mutex<bool>, Condvar)>;
 
     struct Fake {
+        plasma: Option<Layout>,
         monitor: bool,
         topology: Option<u32>,
         restore_fault: bool,
@@ -795,6 +847,19 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn desktop(&self) -> Desktop {
+            self.plasma
+                .map_or(Desktop::Inherited, |_| Desktop::Plasma("fixture".into()))
+        }
+        fn owner(&self) -> Option<Owner> {
+            Native {
+                desktop: self.desktop(),
+                layout: self.plasma?,
+                hdr: Some(false),
+                ..Native::default()
+            }
+            .owner()
+        }
         fn requires_owned(&self) -> bool {
             self.monitor
         }
@@ -888,6 +953,7 @@ mod tests {
         let (calls, observed) = mpsc::channel();
         (
             Fake {
+                plasma: None,
                 monitor: false,
                 topology: None,
                 restore_fault: false,
@@ -1180,6 +1246,58 @@ mod tests {
     }
 
     #[test]
+    fn plasma_reserves_owner_policy_but_only_extends_the_greeter() {
+        for layout in [Layout::Exclusive, Layout::Extended, Layout::Monitor] {
+            let backend = Native {
+                desktop: Desktop::Plasma("login".into()),
+                layout,
+                hdr: Some(false),
+                ..Native::default()
+            };
+            assert!(backend.requires_owned());
+            assert_eq!(backend.initial_layout(), Layout::Monitor);
+            assert!(matches!(
+                (layout, backend.topology_reuse(true)),
+                (Layout::Exclusive, ResourceReuse::AfterRelease(_))
+                    | (Layout::Extended, ResourceReuse::Shared(_))
+                    | (Layout::Monitor, ResourceReuse::Independent)
+            ));
+            let owner = backend.owner().unwrap();
+            let owner = owner.lock().unwrap();
+            assert_eq!(owner.initial_layout(), layout);
+            assert!(matches!(owner.desktop, Desktop::Pending));
+            assert_eq!(owner.hdr, Some(false));
+        }
+    }
+
+    #[test]
+    #[ignore = "isolated KWin with a physical peer and Virtual-1"]
+    fn plasma_exclusive_handoff_restores_the_owner_before_release() {
+        let (mut backend, calls) = fake(Scenario::None, pool::Claim::Acquired);
+        backend.plasma = Some(Layout::Exclusive);
+        backend.layout = Layout::Monitor;
+        backend.monitor = true;
+        let mut session = prepare_with(
+            Request {
+                connector: 1,
+                ..request()
+            },
+            true,
+            Logger::with_diagnostics(|_| Ok(())),
+            || false,
+            backend,
+            Some(false),
+        )
+        .result
+        .unwrap();
+        session.handoff_to_owner(&"a".repeat(32)).unwrap();
+        assert_eq!(session.applied.layout, Layout::Exclusive);
+        assert!(!session.owned_extension());
+        drop(session);
+        assert!(calls.iter().any(|event| event == "retired"));
+    }
+
+    #[test]
     #[ignore = "isolated KWin Virtual-1 in Amaterasu tests/plasma-login.sh"]
     fn plasma_handoff_rebinds_only_the_published_generation() {
         let request = Request {
@@ -1189,6 +1307,13 @@ mod tests {
         let (finished, retired) = mpsc::channel();
         finished.send(()).unwrap();
         let mut session = Session {
+            owner: Native {
+                desktop: Desktop::Plasma("fixture".into()),
+                layout: Layout::Monitor,
+                hdr: Some(false),
+                ..Native::default()
+            }
+            .owner(),
             desktop: Desktop::Plasma("fixture".into()),
             logger: Logger::with_diagnostics(|_| Ok(())),
             stop: None,
@@ -1221,6 +1346,7 @@ mod tests {
         drop(finished);
         let (diagnostics, observed) = mpsc::channel();
         drop(Session {
+            owner: None,
             desktop: Desktop::Inherited,
             logger: Logger::with_diagnostics(move |record| {
                 let _ = diagnostics.send(record.clone());
