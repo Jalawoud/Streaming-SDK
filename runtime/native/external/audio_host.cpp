@@ -151,7 +151,7 @@ struct Sink {
             reconnect();
             continue;
           }
-          const auto state = wave->wait();
+          const auto state = wave->wait(timer);
           if (state == WaveOutput::State::Lost) {
             reconnect();
             continue;

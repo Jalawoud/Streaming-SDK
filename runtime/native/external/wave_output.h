@@ -6,10 +6,69 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
 namespace external {
+// waveOut can release several buffers together. Once primed, use the
+// stream period to spread refills out. The device always owns the upper
+// bound and every outstanding buffer, even across a timer failure.
+class WaveCadence {
+  using Clock = std::chrono::steady_clock;
+  static constexpr unsigned slack = 2;
+  Clock::duration period{};
+  Clock::time_point next{};
+  unsigned prime = 0, remaining = 0;
+  bool paced = false;
+
+ public:
+  unsigned configure(uint32_t channels, uint32_t rate, uint32_t frames) {
+    *this = {};
+    if (!audio::format(channels, rate) || !audio::period(frames, rate)) return 0;
+    // Prime the playing buffer plus 40 ms rounded up to whole periods.
+    // Reserve two more headers only for short periods. This keeps the
+    // queue within 100 ms beyond the playing buffer for every format.
+    prime = 1 + (rate / 25 + frames - 1) / frames;
+    paced = frames <= rate / 50;
+    period = std::chrono::nanoseconds(1'000'000'000ULL * frames / rate);
+    reset();
+    return capacity();
+  }
+
+  unsigned capacity() const { return prime + (paced ? slack : 0); }
+  void reset() {
+    remaining = prime;
+    next = {};
+  }
+
+  template<class Timer>
+  bool defer(unsigned queued, Clock::time_point now, Timer &timer) {
+    // Restore a depleted queue immediately. During normal playback let
+    // the ring move by up to two periods either side of the prime depth.
+    if (!paced || remaining || queued + slack < prime || now >= next) return false;
+    if (!timer.wait((std::min)(next, now + std::chrono::milliseconds(10)))) {
+      // Recheck the original queue bound before requesting any more PCM.
+      paced = false;
+    }
+    return true;
+  }
+
+  void submitted(Clock::time_point now) {
+    if (!paced) return;
+    if (remaining) {
+      // Let 15 ms of the initial 40 ms reserve drain before steady
+      // playback. Count from the last write, after worker startup.
+      if (--remaining == 0) next = now + period + std::chrono::milliseconds(15);
+    } else if (now >= next + 2 * period || now + std::chrono::milliseconds(2) < next) {
+      // A stall or an early emergency refill starts a new cadence.
+      next = now + period;
+    } else {
+      next += period;
+    }
+  }
+};
+
 class WaveOutput {
   using Clock = std::chrono::steady_clock;
   // Each header points only to stable, broker-owned storage until reset
@@ -23,6 +82,7 @@ class WaveOutput {
   HANDLE ready = nullptr;
   HWAVEOUT device = nullptr;
   Clock::time_point deadline{};
+  WaveCadence cadence;
 
  public:
   WaveOutput() = default;
@@ -30,17 +90,10 @@ class WaveOutput {
   WaveOutput &operator=(const WaveOutput &) = delete;
   ~WaveOutput() { close(); }
 
-  static uint32_t capacity(uint32_t channels, uint32_t rate, uint32_t frames) {
-    if (!audio::format(channels, rate) || !audio::period(frames, rate)) return 0;
-    // waveOut may return several headers at once after 30-40 ms. Cover
-    // that interval in whole callback periods plus the playing period.
-    // 2..17 headers, with at most 100 ms queued beyond the one playing.
-    return 1 + (rate / 25 + frames - 1) / frames;
-  }
-
   bool open(uint32_t channels, uint32_t rate, uint32_t frames) {
-    const auto count = capacity(channels, rate, frames);
-    if (ready || !count) return false;
+    if (ready) return false;
+    const auto count = cadence.configure(channels, rate, frames);
+    if (!count) return false;
     slots.resize(count);
     WAVEFORMATEXTENSIBLE spec{};
     auto &fmt = spec.Format;
@@ -85,6 +138,7 @@ class WaveOutput {
   bool clear() {
     if (!device || waveOutReset(device) != MMSYSERR_NOERROR) return false;
     cursor = 0;
+    cadence.reset();
     return true;
   }
   void close() {
@@ -105,22 +159,29 @@ class WaveOutput {
   }
 
   enum class State { Available, Pending, Lost };
-  State wait() {
+  template<class Timer>
+  State wait(Timer &timer) {
     if (!device) return State::Lost;
-    auto &header = slots[cursor].header;
-    if (!(header.dwFlags & WHDR_INQUEUE)) return State::Available;
-    // Stay responsive to a reset or close even if a device disappears.
-    if (WaitForSingleObject(ready, 10) == WAIT_FAILED) return State::Lost;
-    if (!(header.dwFlags & WHDR_INQUEUE)) return State::Available;
-    return Clock::now() < deadline ? State::Pending : State::Lost;
+    const auto queued = unsigned(std::count_if(slots.begin(), slots.end(), [](const Slot &s) {
+      return (s.header.dwFlags & WHDR_INQUEUE) != 0;
+    }));
+    if (queued >= cadence.capacity() || (slots[cursor].header.dwFlags & WHDR_INQUEUE)) {
+      // Stay responsive to reset and close if the device stops draining.
+      if (WaitForSingleObject(ready, 10) == WAIT_FAILED) return State::Lost;
+      return Clock::now() < deadline ? State::Pending : State::Lost;
+    }
+    return cadence.defer(queued, Clock::now(), timer) ? State::Pending : State::Available;
   }
   bool write(const Bytes &pcm) {
+    if (!device) return false;
     auto &s = slots[cursor];
-    if (!device || pcm.size() != s.data.size() || (s.header.dwFlags & WHDR_INQUEUE)) return false;
+    if (pcm.size() != s.data.size() || (s.header.dwFlags & WHDR_INQUEUE)) return false;
     std::memcpy(s.data.data(), pcm.data(), pcm.size());
     if (waveOutWrite(device, &s.header, sizeof(s.header)) != MMSYSERR_NOERROR) return false;
     if (++cursor == slots.size()) cursor = 0;
-    deadline = Clock::now() + std::chrono::seconds(1);
+    const auto now = Clock::now();
+    cadence.submitted(now);
+    deadline = now + std::chrono::seconds(1);
     return true;
   }
 };

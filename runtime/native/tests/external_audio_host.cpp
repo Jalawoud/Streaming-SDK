@@ -126,7 +126,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   if (argc == 2 && !std::strcmp(argv[1], "--test-winmm")) {
     const StreamingSettingV1 selected[] = {{"backend", "WinMM"}, {nullptr, nullptr}};
     info.settings = selected;
-    for (auto frames : {480u, 960u}) {
+    for (auto frames : {240u, 480u, 960u}) {
       period_frames = frames;
       renders = 0;
       short_period = false;
