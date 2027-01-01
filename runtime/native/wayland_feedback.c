@@ -33,6 +33,11 @@ void *ml_pacing_lookup(void *stack, const char *name);
 #define MAX_PENDING 8
 #define SETTLING_PRESENTS 2
 
+// Match the bounded diagnostic queue by exact viewer presentation ID.
+// This is separate from the hardware-only VRR and flip estimators.
+enum { DISPLAY_OBSERVATIONS = 64 };
+struct display_observation { uint64_t frame, displayed, observed; };
+
 struct feedback {
     struct tracker *owner;
     struct wp_presentation_feedback *proxy;
@@ -69,6 +74,7 @@ struct tracker {
     struct wl_registry *registry;
     struct wp_presentation *presentation;
     struct feedback pending[MAX_PENDING];
+    struct display_observation observations[DISPLAY_OBSERVATIONS];
     uint32_t global;
     uint32_t clock;
     int clock_known;
@@ -563,6 +569,10 @@ static void presented(void *data, struct wp_presentation_feedback *proxy,
                 reset_policy(t);
             }
             else if (stamp >= clock-2000000 && stamp <= clock+1000 && stamp+offset > 0) {
+                if (!swap && sample->frame) {
+                    struct display_observation *o = &t->observations[sample->frame % DISPLAY_OBSERVATIONS];
+                    *o = (struct display_observation){sample->frame, (uint64_t)(stamp+offset), after};
+                }
                 // An inserted picture has presentation feedback, but no RTP
                 // sample. Keep it out of the ordinary VRR estimator.
                 if (swap) {
@@ -1719,6 +1729,25 @@ int ml_feedback_snapshot(void *tracker, uint64_t now, StreamingPolicyStats *stat
     return t->scheduled && !t->adaptive;
 }
 
+// Called only while the presenter owns the queue. Never wait for a
+// compositor. A discard, retired generation or absent timestamp resolves
+// to zero, even if a different frame used the same history slot.
+int ml_feedback_observation(const struct tracker *t, uint64_t frame, uint64_t *displayed, uint64_t *observed)
+{
+    *displayed = *observed = 0;
+    if (!frame || frame >= UINT64_MAX-1 || t->x11.policy) return 1;
+    for (unsigned i = 0; i < MAX_PENDING; ++i) {
+        const struct feedback *f = &t->pending[i];
+        if (f->proxy && f->frame == frame) return f->retired;
+    }
+    const struct display_observation *o = &t->observations[frame % DISPLAY_OBSERVATIONS];
+    if (o->frame == frame) {
+        *displayed = o->displayed;
+        *observed = o->observed;
+    }
+    return 1;
+}
+
 uint64_t ml_feedback_visible(struct tracker *t, uint64_t id)
 {
     if (!t->adaptive || !t->scheduled || t->pending_id || t->suspended ||
@@ -2025,6 +2054,8 @@ static void request_frame(struct tracker *tracker, uint64_t frame, int inactive,
             sample->release = release;
             sample->trace_id = serial;
             sample->frame = frame;
+            if (frame && frame < UINT64_MAX-1)
+                tracker->observations[frame % DISPLAY_OBSERVATIONS].frame = 0;
             sample->generation = tracker->generation;
             sample->output = 0;
             sample->proxy = wp_presentation_feedback(tracker->presentation, tracker->surface);
@@ -2157,6 +2188,12 @@ int ml_feedback_diagnostic(void *tracker) { (void)tracker; return 0; }
 void ml_feedback_resize(void *tracker) { (void)tracker; }
 void ml_feedback_after_present(void *tracker) { (void)tracker; }
 int ml_feedback_enable_logging(void *t) { (void)t; return 0; }
+int ml_feedback_observation(const void *t, uint64_t frame, uint64_t *displayed, uint64_t *observed)
+{
+    (void)t; (void)frame;
+    *displayed = *observed = 0;
+    return 1;
+}
 int ml_feedback_schedule(void *t,int hz,int fps,int ullm,int pacing,const int32_t *vrr,int fixed_budget,void *stack,const void *table) {
     (void)t; (void)hz; (void)fps; (void)ullm; (void)pacing; (void)vrr; (void)fixed_budget; (void)stack; (void)table; return 0;
 }

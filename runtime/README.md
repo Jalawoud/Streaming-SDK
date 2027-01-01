@@ -208,7 +208,9 @@ a message did not fit or the writer encountered an error. Discard that run
 for per-frame timing analysis. Correlate by frame ID and compositor time
 because log delivery can lag presentation.
 
-Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
+Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. When the linked player already receives Wayland presentation or HUD timing feedback, the trace pairs each available timestamp with the same presentation ID. A missing, discarded or retired observation leaves both display and observation times at zero. A compositor timestamp does not establish physical scanout. With tracing active, the final log includes stream ingress and per-layer draw counts where supported.
+
+Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
 
 A replacement renderer owns final presentation, including any drawing, HUD, pacing and repair. The runtime rejects incompatible timing feeds and stats layouts. See the [provider headers](../client/include).
 

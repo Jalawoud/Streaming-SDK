@@ -1281,6 +1281,14 @@ impl Renderer for Presenter {
     fn observation(&self) -> Option<crate::diagnostics::Sample> {
         self.trace_sample
     }
+    #[cfg(target_os = "linux")]
+    fn resolve_trace(&self, _: u64, sample: &mut crate::diagnostics::Sample) -> bool {
+        // The Vulkan worker owns the private Wayland queue until handoff.
+        if self.flight.is_some() {
+            return false;
+        }
+        self.feedback.as_ref().is_none_or(|f| f.resolve(sample))
+    }
     fn overlap_input_with_decode(&self) -> bool {
         self.core || self.swap.is_some()
     }

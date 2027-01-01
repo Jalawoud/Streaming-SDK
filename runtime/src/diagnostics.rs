@@ -77,7 +77,7 @@ impl Trace {
         let mut log = File::create(dir.path().join("session.txt"))?;
         writeln!(
             log,
-            "{} presentation diagnostics\n{description}\nTimes are monotonic microseconds. display_us is a matched OS flip for Composition or a projected refresh for dxgi_vsync. Zero means unavailable. No optical timing.",
+            "{} presentation diagnostics\n{description}\nTimes are monotonic microseconds. display_us is a matched compositor timestamp for Wayland, a matched OS flip for Composition or a projected refresh for dxgi_vsync. Zero means unavailable. No optical timing.",
             crate::application().name
         )?;
         let mut csv = BufWriter::new(File::create(dir.path().join("frames.csv"))?);

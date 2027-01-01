@@ -424,6 +424,9 @@ fn stream_active(
         }
         if options.wayland_feedback {
             playback.enable_wayland_feedback();
+        }
+        let report_layers = options.wayland_feedback || options.trace_dir.is_some();
+        if report_layers {
             playback.start_draw_counts();
         }
         if options.verify_rgb {
@@ -817,7 +820,7 @@ fn stream_active(
             WAKE_ON_HEADER.store(false, Ordering::Release);
             INGRESS.lock().expect("queue lock").take();
             playback.report();
-            if options.wayland_feedback {
+            if report_layers {
                 println!("stream ingress: discarded={lost} pending_at_stop={pending}");
                 playback.report_draw_counts("stream");
             }

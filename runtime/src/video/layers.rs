@@ -444,6 +444,10 @@ impl Renderer for SdlRenderer<'_> {
     fn observation(&self) -> Option<crate::diagnostics::Sample> {
         self.trace_sample
     }
+    #[cfg(target_os = "linux")]
+    fn resolve_trace(&self, _: u64, sample: &mut crate::diagnostics::Sample) -> bool {
+        self.feedback.as_ref().is_none_or(|f| f.resolve(sample))
+    }
     #[cfg(sdl_presenter)]
     fn viewport(&self) -> Option<crate::desktop::provider::Viewport> {
         self.drawing.as_ref()?.plugins.viewport

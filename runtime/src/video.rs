@@ -157,6 +157,13 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn ml_feedback_open(window: *mut c_void, reset_on_suspend: i32) -> *mut c_void;
     fn ml_feedback_enable_logging(tracker: *mut c_void) -> i32;
+    #[cfg(target_os = "linux")]
+    fn ml_feedback_observation(
+        tracker: *const c_void,
+        id: u64,
+        displayed: *mut u64,
+        observed: *mut u64,
+    ) -> i32;
     #[cfg(any(not(sdl_presenter), all(test, target_os = "linux")))]
     fn ml_feedback_poll(tracker: *mut c_void);
     fn ml_feedback_suspend(tracker: *mut c_void);
@@ -170,6 +177,20 @@ unsafe extern "C" {
 struct WaylandFeedback(NonNull<c_void>);
 
 impl WaylandFeedback {
+    #[cfg(target_os = "linux")]
+    fn resolve(&self, sample: &mut crate::diagnostics::Sample) -> bool {
+        // SAFETY: the presenter owns the tracker while resolving. The two
+        // outputs are distinct fields and are never retained by the tracker.
+        unsafe {
+            ml_feedback_observation(
+                self.0.as_ptr(),
+                sample.present_id,
+                &mut sample.display_us,
+                &mut sample.observed_us,
+            ) != 0
+        }
+    }
+
     fn enable_logging(window: &Window, tracker: &mut Option<Self>) {
         // Keep any existing timing queue and pacing policy intact. An X11
         // policy still plans submissions even though it cannot report flips.

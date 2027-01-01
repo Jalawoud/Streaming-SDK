@@ -1668,6 +1668,14 @@ int main(int argc, char **argv)
     wl_resource_destroy(fixture.held[1]);
     pump(&fixture, tracker);
     assert(observed.id == 2 && observed.hardware && observed.display <= 5000000 && observed.display > 3000000);
+    uint64_t shown = 0, received = 0;
+    assert(ml_feedback_observation(tracker, 2, &shown, &received));
+    assert(shown == observed.display && received == client_time);
+    // Discarded and unknown presentations never borrow an old slot.
+    assert(ml_feedback_observation(tracker, 3, &shown, &received) && !shown && !received);
+    assert(ml_feedback_observation(tracker, 2 + DISPLAY_OBSERVATIONS, &shown, &received));
+    assert(!shown && !received);
+    assert(!ml_feedback_observation(tracker, 4, &shown, &received));
     assert(tracker->presented == 1 && tracker->discarded == 1);
     assert(tracker->hardware == 1 && !tracker->direct);
     assert(!tracker->pending[0].proxy && !tracker->pending[1].proxy);
@@ -1676,6 +1684,7 @@ int main(int argc, char **argv)
     }
     ml_feedback_resize(tracker);
     assert(tracker->disposed == 6 && tracker->generation == 2);
+    assert(ml_feedback_observation(tracker, 4, &shown, &received) && !shown && !received);
     for (unsigned i = 2; i < 8; ++i) {
         assert(tracker->pending[i].proxy && tracker->pending[i].retired);
     }
