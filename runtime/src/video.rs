@@ -1496,6 +1496,7 @@ pub(crate) use streaming_client_launch_sdk::Placement;
 #[derive(Default)]
 pub struct OutputConfig {
     pub placement: Option<Placement>,
+    pub display_name: Option<String>,
     #[cfg(linux_pyrowave)]
     pub verify_rgb: bool,
     pub providers: Providers,
@@ -1510,6 +1511,33 @@ pub struct OutputConfig {
     pub presentation: Option<Presentation>,
     pub decoder: DecoderPolicy,
 }
+
+/// Choose the SDL display before creating the window. Wayland does not permit
+/// a client to move a toplevel after creation, so the SDL centered-display
+/// position must be supplied before the window is built.
+pub(super) fn position_window_on_display(
+    video: &sdl2::VideoSubsystem,
+    builder: &mut sdl2::video::WindowBuilder,
+    display_name: Option<&str>,
+) -> Option<i32> {
+    let Some(wanted) = display_name.filter(|name| !name.is_empty()) else {
+        builder.position_centered();
+        return None;
+    };
+    let count = video.num_video_displays().unwrap_or(0);
+    for index in 0..count {
+        if video.display_name(index).is_ok_and(|name| name == wanted) {
+            let position = (sdl2::sys::SDL_WINDOWPOS_CENTERED_MASK | index as u32) as i32;
+            builder.position(position, position);
+            eprintln!("[display] launcher screen matched SDL display {index}: {wanted}");
+            return Some(index);
+        }
+    }
+    eprintln!("[display] launcher screen not found by SDL: {wanted}; using the default display");
+    builder.position_centered();
+    None
+}
+
 impl OutputConfig {
     // video-render/1 only accepts an overlay toggle. Its ABI provides no
     // layout or timing callbacks. Reject requested exports before opening it.
@@ -1754,6 +1782,7 @@ pub fn with_output<T>(
             &filters,
             overlay,
             config.hide_until_connected,
+            config.display_name.as_deref(),
         )?;
         if let Some(selection) = direct_policy {
             selection.check()?;
@@ -1878,6 +1907,7 @@ pub fn with_output<T>(
         providers.decoder,
         config.hide_until_connected,
         presentation.map_or(WindowMode::Windowed, |p| p.window),
+        config.display_name.as_deref(),
         config.placement,
         #[cfg(sdl_presenter)]
         pacing,
@@ -1951,6 +1981,7 @@ impl Output {
         factory: Option<Factory<VideoDecoder>>,
         initially_hidden: bool,
         window_mode: WindowMode,
+        display_name: Option<&str>,
         placement: Option<Placement>,
         #[cfg(sdl_presenter)] pacing: wayland_pacing::Request,
         #[cfg(sdl_presenter)] smoothing: Option<(
@@ -2007,16 +2038,19 @@ impl Output {
                 mode.width,
                 mode.height,
             );
-            builder.position_centered();
+            let display_index = position_window_on_display(&video, &mut builder, display_name);
             if window_mode == WindowMode::Windowed
                 && let Some(place) = &placement
-                && let Ok(area) = video.display_usable_bounds(0)
+                && let Ok(area) = video.display_usable_bounds(display_index.unwrap_or(0))
             {
                 let layout = place((area.width(), area.height()), (mode.width, mode.height));
                 builder = video.window(layout.title, layout.width, layout.height);
-                builder
-                    .resizable()
-                    .position(area.x() + layout.x as i32, area.y() + layout.y as i32);
+                builder.resizable();
+                if driver == "wayland" {
+                    position_window_on_display(&video, &mut builder, display_name);
+                } else {
+                    builder.position(area.x() + layout.x as i32, area.y() + layout.y as i32);
+                }
             }
             if initially_hidden {
                 builder.hidden();
