@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 pub const ID: &str = "core.dualsense-guard";
 pub const NAME: &str = "DualSense Stick Guard";
-pub const VERSION: &str = "1.2.0";
+pub const VERSION: &str = "1.2.1";
 pub const DEFAULT_SPEED: u32 = 34;
 pub const MIN_SPEED: u32 = 28;
 pub const MAX_SPEED: u32 = 50;
@@ -81,6 +81,10 @@ const ARM_WINDOW: u32 = 12 * MS;
 // be extended by a held sample, including repeated full-scale values.
 const SINGLE_LIMIT: u32 = 40 * MS;
 const BURST_LIMIT: u32 = 450 * MS;
+// A single bounce still has the original deadline. Two or more large,
+// rapid rightward rebounds can sustain a longer train, bounded from
+// both its onset and its last independently observed rebound.
+const TRAIN_LIMIT: u32 = 750 * MS;
 
 #[derive(Clone, Copy)]
 struct Point {
@@ -93,10 +97,16 @@ struct Burst {
     start: u32,
     unsettled: u32,
     bounced: bool,
+    strong_returns: u8,
+    last_return: u32,
 }
 
 impl Burst {
     fn expired(&self, time: u32) -> bool {
+        if self.strong_returns >= 2 {
+            return time.wrapping_sub(self.start) >= TRAIN_LIMIT
+                || time.wrapping_sub(self.last_return) >= BURST_LIMIT;
+        }
         let limit = if self.bounced {
             BURST_LIMIT
         } else {
@@ -110,6 +120,7 @@ struct Detector {
     speed: u32,
     held: Option<Point>,
     last_right: Option<u32>,
+    rebound: Option<u32>,
     burst: Option<Burst>,
     // Motion state may settle before the viewer consumes a pending SDL
     // pair. Retain classifications independently of the active burst.
@@ -123,6 +134,7 @@ impl Detector {
             speed: speed.clamp(MIN_SPEED, MAX_SPEED),
             held: None,
             last_right: None,
+            rebound: None,
             burst: None,
             history: VecDeque::with_capacity(MOTION_POINTS),
             reports: VecDeque::with_capacity(REPORTS),
@@ -138,6 +150,7 @@ impl Detector {
     fn forget_history(&mut self) {
         self.history.clear();
         self.last_right = None;
+        self.rebound = None;
         self.burst = None;
     }
 
@@ -278,11 +291,55 @@ impl Detector {
             start: time,
             unsettled: time,
             bounced: false,
+            strong_returns: 0,
+            last_return: time,
         });
+    }
+
+    // A partial dip can recur just after a strong bounce. Only flag
+    // shallow left values on an uneven descent from the far edge.
+    // A smooth turn, deeper leftward travel, or leaving the short
+    // lookback passes immediately. Never extend the main burst here.
+    fn repeated_dip(&self, mut p: Point) -> bool {
+        if !(96..128).contains(&p.x)
+            || !self
+                .rebound
+                .is_some_and(|t| p.time.wrapping_sub(t) <= 220 * MS)
+        {
+            return false;
+        }
+        let end = p;
+        let mut drop = false;
+        let mut pause = false;
+        for &prev in self.history.iter().rev() {
+            let dt = p.time.wrapping_sub(prev.time);
+            if dt == 0
+                || dt > 3 * MS
+                || end.time.wrapping_sub(prev.time) > 16 * MS
+                || end.y.abs_diff(prev.y) > 32
+                || prev.x < 96
+            {
+                break;
+            }
+            let dx = prev.x.saturating_sub(p.x);
+            if dx >= 24 && 2 * u32::from(dx) * MS > self.speed * dt {
+                if pause && prev.x >= 240 && prev.x - end.x >= 120 {
+                    return true;
+                }
+                drop = true;
+            } else if drop && dx <= 12 && p.x >= 180 && dt >= MS {
+                pause = true;
+            }
+            p = prev;
+        }
+        false
     }
 
     fn push(&mut self, p: Point) {
         let age = |then| p.time.wrapping_sub(then);
+        if self.rebound.is_some_and(|t| age(t) > 220 * MS) {
+            self.rebound = None;
+        }
         if self.last_right.is_some_and(|t| age(t) > ARM_WINDOW) {
             self.last_right = None;
         }
@@ -293,21 +350,30 @@ impl Detector {
                 self.clear();
             } else if dt > ARM_WINDOW {
                 self.forget_history();
-            // Allow one missed Bluetooth interval for a much larger step
-            // after multiple reports. Never arm on the opening sample alone.
-            } else if (dt <= 2 * MS || (dt <= 3 * MS && dx >= 100 && self.history.len() >= 3))
-                && dx >= 42
-                && u32::from(dx) * MS > self.speed * dt
-                && p.y.abs_diff(prev.y) <= 10
-            {
-                // A large single-axis step faster than a full sweep in
-                // ~7.5 ms at the default threshold. A normal ramp through center does not qualify.
-                if p.x > prev.x {
-                    if let Some(b) = &mut self.burst {
-                        b.bounced = true;
+            } else {
+                // A longer interval requires a much larger single-axis step
+                // and an established history. A strong return can move Y a
+                // little too, particularly on a diagonal right-edge sweep.
+                let large = dx >= 100 && self.history.len() >= 3;
+                let gap_ok =
+                    dt <= 2 * MS || (large && dt <= 3 * MS) || (large && dx >= 150 && dt <= 5 * MS);
+                let dy = p.y.abs_diff(prev.y);
+                let fast = dx >= 42 && u32::from(dx) * MS > self.speed * dt;
+                if fast && gap_ok && (dy <= 10 || (large && dy <= 24 && dx >= 5 * dy)) {
+                    if p.x > prev.x {
+                        if let Some(b) = &mut self.burst {
+                            if !b.expired(p.time) {
+                                b.bounced = true;
+                                if large && p.x >= 160 {
+                                    b.strong_returns = b.strong_returns.saturating_add(1);
+                                    b.last_return = p.time;
+                                    self.rebound = Some(p.time);
+                                }
+                            }
+                        }
+                    } else if prev.x > 140 && self.last_right.is_some() && self.burst.is_none() {
+                        self.start_burst(p.time);
                     }
-                } else if prev.x > 140 && self.last_right.is_some() && self.burst.is_none() {
-                    self.start_burst(p.time);
                 }
             }
             if self.burst.is_none() && self.oscillation(p) {
@@ -330,6 +396,7 @@ impl Detector {
         if p.x >= EDGE {
             self.last_right = Some(p.time);
         }
+        let suspect = self.burst.is_some() || self.repeated_dip(p);
         if self.history.len() == MOTION_POINTS {
             self.history.pop_front();
         }
@@ -337,7 +404,7 @@ impl Detector {
         if self.reports.len() == REPORTS {
             self.reports.pop_front();
         }
-        self.reports.push_back((p, self.burst.is_some()));
+        self.reports.push_back((p, suspect));
     }
 
     fn correct(&self, x: i16, y: i16) -> i16 {
@@ -676,5 +743,89 @@ mod tests {
         dispatch(&mut hooks, Sample::Reset);
         dispatch(&mut hooks, change(900, 30));
         assert_eq!(dispatch(&mut hooks, poll(900, 30)), axis(30));
+    }
+
+    #[test]
+    fn missing_bluetooth_intervals_require_established_large_fast_drop() {
+        for (gap, x, y, block) in [
+            (4, 84, 151, true),
+            (4, 110, 151, false),
+            (6, 0, 151, false),
+            (4, 84, 115, false),
+        ] {
+            let mut d = Detector::new(DEFAULT_SPEED);
+            for i in 0..4 {
+                feed(&mut d, i * MS, 255, 156);
+            }
+            let out = feed(&mut d, (gap + 3) * MS, x, y);
+            assert_eq!(out, if block { 0 } else { axis(x) });
+        }
+    }
+
+    #[test]
+    fn rebound_train_covers_long_recording_but_stops_without_new_evidence() {
+        for (rebounds, end) in [
+            (vec![6], 451),
+            (vec![6, 211], 661),
+            (vec![6, 211, 410], 751),
+        ] {
+            let mut d = Detector::new(DEFAULT_SPEED);
+            let start = u32::MAX - 300 * MS;
+            for i in 0..=end {
+                let x = if i == 0 || rebounds.contains(&i) {
+                    255
+                } else {
+                    16
+                };
+                let out = feed(
+                    &mut d,
+                    start.wrapping_add(i * MS),
+                    x,
+                    if x == 255 && i > 0 { 161 } else { 144 },
+                );
+                assert_eq!(
+                    out,
+                    if x == 255 || i == end { axis(x) } else { 0 },
+                    "ms {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recent_rebound_requires_uneven_dip_and_allows_deeper_turn() {
+        for active in [false, true] {
+            let mut d = Detector::new(DEFAULT_SPEED);
+            for (i, x) in [255, 255, 255, if active { 20 } else { 255 }, 255]
+                .into_iter()
+                .enumerate()
+            {
+                feed(&mut d, i as u32 * MS, x, 114);
+            }
+            for i in 5..150 {
+                feed(&mut d, i * MS, 255, 114);
+            }
+            for (i, x) in [
+                217, 207, 178, 153, 118, 107, 107, 100, 106, 109, 117, 119, 90, 55, 0,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let out = feed(
+                    &mut d,
+                    (150 + i as u32) * MS,
+                    x,
+                    if x < 128 { 87 } else { 114 },
+                );
+                assert_eq!(
+                    out,
+                    if active && (96..128).contains(&x) {
+                        0
+                    } else {
+                        axis(x)
+                    }
+                );
+            }
+        }
     }
 }

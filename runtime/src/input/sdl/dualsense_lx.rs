@@ -51,7 +51,31 @@ pub(super) struct Settings {
 
 impl Settings {
     pub(super) fn load() -> Option<Self> {
-        let pin = std::env::var("TSUKI_DUALSENSE_DEVICE_SHA256").ok()?;
+        // Native installs keep the paired identity beside the backend, never in source.
+        let file = std::env::current_exe()
+            .ok()?
+            .with_file_name("dualsense-guard.sha256");
+        let pin = match File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(file)
+        {
+            Ok(file) => {
+                if !file.metadata().ok()?.is_file() {
+                    return None;
+                }
+                let mut pin = String::new();
+                file.take(66).read_to_string(&mut pin).ok()?;
+                if pin.len() > 65 {
+                    return None;
+                }
+                pin
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                std::env::var("TSUKI_DUALSENSE_DEVICE_SHA256").ok()?
+            }
+            Err(_) => return None,
+        };
         let config = crate::plugins::preferences()
             .linked(MODULE)
             .map_err(|_| {
@@ -65,7 +89,7 @@ impl Settings {
         if let Some(value) = std::env::var_os("TSUKI_DUALSENSE_LX_GUARD") {
             config.insert("enabled".into(), (value == "1").into());
         }
-        Self::from_config(&pin, &config)
+        Self::from_config(pin.trim_end_matches('\n'), &config)
     }
 
     fn from_config(pin: &str, config: &crate::plugins::manifest::Config) -> Option<Self> {
