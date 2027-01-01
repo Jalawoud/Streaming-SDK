@@ -158,7 +158,7 @@ impl<'a> Application<&'a str> {
         let manager = manager.with_worker_updates(cfg!(feature = "multiseat"));
         Ok(manager
             .with_bundled_providers_only(crate::plugins::authority::isolated())
-            .with_builtins(crate::plugins::compiled()))
+            .with_builtins(crate::plugins::catalog()))
     }
 
     /// Call once on the main thread. Use Client::worker before starting

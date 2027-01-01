@@ -4,6 +4,7 @@ const MAPPINGS: &[(&str, &[u8], usize)] = &[
     ("core.sdl-desktop", &[1, 1, 0, 1], desktop::BYTES),
     ("core.sdl-gamepad", b"sdl-gamepad/1\x00\x03", 530),
     ("core.sdl-gamepad", b"sdl-gamepad/2\x00\x03", 531),
+    ("core.sdl-gamepad", b"sdl-gamepad/3\x00\x03", 532),
     #[cfg(windows)]
     ("core.xinput", b"xinput/1\x0a", 1),
 ];

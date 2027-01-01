@@ -324,7 +324,7 @@ fn review<'a>(
     }))
 }
 
-fn check_review(
+pub(super) fn check_review(
     s: &State,
     repo: &str,
     id: &str,
@@ -381,7 +381,7 @@ struct Snapshot<'a> {
     choices: Vec<super::claims::Choice>,
     settings: settings::Catalog<'a>,
 }
-fn newer(candidate: &str, installed: &str) -> bool {
+pub(super) fn newer(candidate: &str, installed: &str) -> bool {
     matches!((semver::Version::parse(candidate),semver::Version::parse(installed)),
         (Ok(c),Ok(i)) if c.cmp_precedence(&i).is_gt())
 }

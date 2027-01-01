@@ -106,6 +106,8 @@ impl From<ControllerOptions> for Intent {
 
 #[cfg(any(sdl_controllers, test))]
 mod sdl;
+#[cfg(all(target_os = "linux", sdl_controllers))]
+pub(crate) use sdl::dualsense_lx::MODULE as DUALSENSE_GUARD;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Family {

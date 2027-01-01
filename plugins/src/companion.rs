@@ -9,6 +9,10 @@ impl Manager {
     /// stdout. In-process callers should use the management methods instead.
     pub fn run_command(&self, args: &[&str]) -> Result<bool> {
         match args {
+            ["plugins", "auto-update"] => {
+                let updated = crate::store::update_installed(self)?;
+                println!("{}", serde_json::json!({"updated": updated}));
+            }
             ["plugins", "manage", args @ ..] => protocol::run(self, args)?,
             ["plugins", "lock"] | ["plugins", "lock", _] => {
                 let pins = packaged::release_lock(self, args.get(2).copied())?;

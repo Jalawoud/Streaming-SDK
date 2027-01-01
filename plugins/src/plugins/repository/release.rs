@@ -85,6 +85,11 @@ impl Cache {
                         .filter(|_| imported(address))
                         .ok_or(Problem::BadAddress)?;
                     let id = assets.get(&name).ok_or(Problem::NotAvailable)?;
+                    if ext == "stream"
+                        && let Some(bytes) = streaming_updates::cache::get(hash, limit)
+                    {
+                        return Ok(bytes);
+                    }
                     transport::github(
                         &format!("https://api.github.com/repos/{root}/releases/assets/{id}"),
                         limit,
@@ -262,6 +267,15 @@ impl Import {
             .plugins
             .iter()
             .filter(move |m| catalog.candidate(&m.id, self.previews) == Some(*m))
+    }
+
+    pub(in crate::plugins) fn refresh(self, old: &Source) -> Result<(Source, Cache)> {
+        if self.source.address != old.address || self.source.key != old.key {
+            return Err(Problem::KeyChanged.into());
+        }
+        let source = validate_refresh(old, self.source, self.proof)?;
+        let cache = self.payload.cache(&source.catalog)?;
+        Ok((source, cache))
     }
 
     pub fn install(

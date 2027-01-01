@@ -256,3 +256,19 @@ devices. A live session retains its settings and provider libraries. Open a
 new session to pick up changes. No hook replaces your transport or starts
 playback. The [full client](../runtime/README.md) wires all stages together
 for applications that want the SDK to own playback.
+
+### Scheduled plugin updates
+
+A launcher can run `plugins auto-update` on its own schedule, separately from
+the core module policy. The command reports the number updated. It only
+considers already installed signed operations, using the selected channel
+for each ID. It skips local ZIPs, native filters and changes that need
+review. A failed source does not block others. A new backend can update
+installed entries from its pinned offline collection.
+
+A distribution can supply an optional absolute `download_cache` directory
+with its embedded channel pins. This is a best-effort cache for public
+content addressed by SHA-256. The application owns directory provisioning.
+The SDK authenticates metadata and verifies bytes independently for each
+profile. Do not use a shared directory for executable selection, repository
+trust, settings, channel preferences or receipts.

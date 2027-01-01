@@ -1,5 +1,8 @@
 //! The manager publishes one complete snapshot. Readers (including streams) never take
 //! the writer lock, contact a repository, or reopen a package after admission.
+mod automatic;
+pub(crate) use automatic::update_installed;
+
 use super::{
     FilterStages, Operation, Selected, Verified,
     manifest::{self, Config, Issue, Manifest},
@@ -281,7 +284,18 @@ impl State {
     }
 
     pub fn install(&mut self, repo: &str, id: &str, update: bool) -> Result<()> {
-        self.install_with(repo, id, update, repository::artifact)
+        self.install_with(repo, id, update, Self::artifact)
+    }
+
+    fn artifact(&self, source: &Source, m: &Manifest) -> Result<(Vec<u8>, Vec<u8>)> {
+        if repository::release::imported(&source.address) {
+            self.release_files
+                .get(&source.address)
+                .ok_or(Problem::Reimport)?
+                .artifact(&source.address, &m.sha256)
+        } else {
+            repository::artifact(source, m)
+        }
     }
 
     fn install_with(
@@ -289,7 +303,7 @@ impl State {
         repo: &str,
         id: &str,
         update: bool,
-        artifact: impl FnOnce(&Source, &Manifest) -> Result<(Vec<u8>, Vec<u8>)>,
+        artifact: impl FnOnce(&Self, &Source, &Manifest) -> Result<(Vec<u8>, Vec<u8>)>,
     ) -> Result<()> {
         let source = self.repositories.get(repo).ok_or(Problem::UnknownRepo)?;
         let m = source
@@ -324,14 +338,7 @@ impl State {
         }
         // The cache can contain both a stable and a pre-release for this ID.
         // Fetch by the digest of the exact signed candidate admitted above.
-        let (bytes, sig) = if repository::release::imported(repo) {
-            self.release_files
-                .get(repo)
-                .ok_or(Problem::Reimport)?
-                .artifact(repo, &m.sha256)?
-        } else {
-            artifact(source, m)?
-        };
+        let (bytes, sig) = artifact(self, source, m)?;
         progress("verifying", -1);
         if bytes.len() > MAX_MODULE || sig.len() != 64 {
             return Err(Problem::InvalidPackage.into());
@@ -345,7 +352,7 @@ impl State {
             manifest: m.clone(),
             repo: repo.into(),
             key: source.key.clone(),
-            bytes: hex::encode(bytes),
+            bytes: hex::encode(&bytes),
             signature: hex::encode(sig),
             receipt: receipt_id.clone(),
             local_binding: None,
@@ -366,6 +373,9 @@ impl State {
                 Some((id, &pkg, Some(&receipt))),
                 super::stream_supports_face_maps(),
             )?;
+        }
+        if repository::shareable(repo) {
+            streaming_updates::cache::put(&m.sha256, &bytes);
         }
         progress("installing", -1);
         self.receipts.insert(receipt_id, receipt);

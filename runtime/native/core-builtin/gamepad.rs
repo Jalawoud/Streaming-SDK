@@ -1,7 +1,8 @@
 //! SDL mapping policy. Build it on hotplug without sending the worker device IDs,
 //! button presses, motion, contacts, or live controller handles.
 pub fn request(input: &[u8]) -> Option<Vec<u8>> {
-    let (classes, policy) = match input.strip_prefix(b"sdl-gamepad/2") {
+    let guard = input.strip_prefix(b"sdl-gamepad/3");
+    let (classes, policy) = match guard.or_else(|| input.strip_prefix(b"sdl-gamepad/2")) {
         Some(classes) => (classes, true),
         None => (input.strip_prefix(b"sdl-gamepad/1")?, false),
     };
@@ -43,6 +44,9 @@ pub fn request(input: &[u8]) -> Option<Vec<u8>> {
     if policy {
         map.push(u8::from(classes[primary as usize] == 3));
     }
+    if guard.is_some() {
+        map.push(u8::from(classes[primary as usize] == 3));
+    }
     Some(map)
 }
 
@@ -56,6 +60,11 @@ mod tests {
             let reply = super::request(&request).unwrap();
             assert_eq!(reply.len(), 531);
             assert_eq!(reply[530], u8::from(class == 3));
+            let mut guard = b"sdl-gamepad/3".to_vec();
+            guard.push(class);
+            let v3 = super::request(&guard).unwrap();
+            assert_eq!(&v3[..531], reply);
+            assert_eq!(v3[531], u8::from(class == 3));
         }
     }
 

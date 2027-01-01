@@ -68,8 +68,17 @@ pub(crate) fn compiled() -> impl Iterator<Item = Descriptor> {
         ])
 }
 
+// Linked settings have no independent executable role. The SDL worker
+// negotiates guard participation; the device owner runs the fixed hook.
+pub(crate) fn catalog() -> impl Iterator<Item = Descriptor> {
+    compiled().chain([
+        #[cfg(all(target_os = "linux", sdl_controllers))]
+        crate::input::DUALSENSE_GUARD,
+    ])
+}
+
 #[test]
 fn builtins_have_unique_core_ids() {
     let mut ids = std::collections::HashSet::new();
-    assert!(compiled().all(|m| m.id.starts_with("core.") && ids.insert(m.id)));
+    assert!(catalog().all(|m| m.id.starts_with("core.") && ids.insert(m.id)));
 }
