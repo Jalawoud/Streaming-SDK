@@ -98,7 +98,7 @@ pub(super) fn launch(
     let channel = if user.worker.is_some() {
         format!("Amaterasu-App-{id}")
     } else {
-        format!("StreamingHost-App-{id}")
+        format!("{}-App-{id}", crate::product().id)
     };
     let name = wide(&format!(r"\\.\pipe\{channel}"))?;
     let event = wide(&format!(r"Local\{channel}"))?;

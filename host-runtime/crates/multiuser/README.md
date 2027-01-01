@@ -31,7 +31,14 @@ touch or USB audio haptics.
 
 ## Managed desktop helper
 
-Use [`run_seat`](src/seat.rs) from a separate Windows GUI-subsystem executable.
+Use [`run_seat_for`](src/seat.rs) from a separate Windows GUI-subsystem executable.
+Pass the same trusted project constant used for the host's Windows
+`Application.state_folder`. The helper starts independently of the host and
+uses this name for the player's log directory and Windows logon audit origin.
+The eight-byte Windows token source uses the first eight bytes, padded with
+zeros for shorter names. Existing callers of `run_seat()` use `streaming-host`.
+Each project rotates its own `isolated-desktop.log` to `isolated-desktop.previous.log`.
+
 It dispatches the logon helper and forwards a managed worker launch to the
 installed host. The caller can propagate startup failures directly.
 
@@ -39,7 +46,8 @@ installed host. The caller can propagate startup failures directly.
 #![windows_subsystem = "windows"]
 
 fn main() -> std::io::Result<()> {
-    streaming_host_multiuser::run_seat()
+    const PROJECT: &str = "Example Host";
+    streaming_host_multiuser::run_seat_for(PROJECT)
 }
 ```
 

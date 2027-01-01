@@ -24,11 +24,10 @@ mod linked;
 #[cfg(windows)]
 pub use linked::{offers_profiles, session_worker, worker_command};
 mod registration;
-#[cfg(windows)]
 mod seat;
 pub use registration::*;
 #[cfg(windows)]
-pub use seat::run_seat;
+pub use seat::{run_seat, run_seat_for};
 #[cfg(test)]
 mod tests;
 mod usbip;

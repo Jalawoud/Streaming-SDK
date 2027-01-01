@@ -95,11 +95,14 @@ and hook names. The [built-in owners](host-plugins/src/logging.rs) include
 Portable session and media adapters append their instance number. Independently
 registered providers keep their own IDs.
 
-Use neutral names for SDK-owned files and temporary launch channels. The
-Windows isolated desktop writes `%LOCALAPPDATA%\streaming-host\isolated-desktop.log`
-as the player and rotates it to `isolated-desktop.previous.log`. Older logs
-stay in place. The separately installed [managed-seat/1 helpers](host-runtime/crates/multiuser/README.md)
-and display broker retain their deployed filenames and IPC names.
+Applications choose their storage identity. The client uses the ID passed to
+`Application::new(name, id)`. The host uses `Application.state_folder` for
+state and `Application.id` for its temporary scheduled launch channels.
+The separate [Windows seat helper](host-runtime/crates/multiuser/README.md)
+takes the project's Windows folder name through `run_seat_for`. It writes
+`%LOCALAPPDATA%\<project>\isolated-desktop.log` as the player. The original
+`run_seat()` entry point defaults to `streaming-host`. The installed managed-seat/1
+helpers and display broker retain their deployed filenames and IPC names.
 
 Filters match the recorded ID exactly. Older records keep the ID they were
 written with. Changing a diagnostic source does not rename a storage owner,

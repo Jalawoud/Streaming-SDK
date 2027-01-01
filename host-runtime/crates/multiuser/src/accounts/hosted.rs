@@ -9,6 +9,7 @@
 //! from the taskbar or Start menu run as the service account.
 #![allow(unsafe_code)]
 use super::Sid;
+use crate::seat::Project;
 use crate::windows::{account, sid_text};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -201,6 +202,10 @@ fn signed_in_user(session: u32) -> Option<(Sid, String)> {
 /// Entry point for the task and for its child on the managed desktop, both
 /// running the managed-seat helper.
 pub fn helper(args: &[String]) -> Option<i32> {
+    helper_for(args, Project::DEFAULT)
+}
+
+pub(crate) fn helper_for(args: &[String], project: Project<'_>) -> Option<i32> {
     let [command, role, fields @ ..] = args else {
         return None;
     };
@@ -214,7 +219,7 @@ pub fn helper(args: &[String]) -> Option<i32> {
         }
         match role.as_str() {
             "task" => enter(&request),
-            "seat" => host(&request),
+            "seat" => host(&request, project),
             _ => Err(Stage::Request),
         }
     })();
@@ -385,7 +390,7 @@ fn enter(request: &Request) -> Result<(), Stage> {
 }
 
 /// Managed desktop: create the logon and start the worker.
-fn host(request: &Request) -> Result<(), Stage> {
+fn host(request: &Request, project: Project<'_>) -> Result<(), Stage> {
     let mut session = 0;
     // SAFETY: queries only this process.
     if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } == 0
@@ -399,7 +404,7 @@ fn host(request: &Request) -> Result<(), Stage> {
     // Like "Run as different user", the new logon carries this desktop's own
     // logon SID. Windows uses it to admit programs to the session's objects.
     let logon = desktop_logon(session).ok_or(Stage::Access)?;
-    let token = limited(player_logon(&player, logon)?, &player, session)?;
+    let token = limited(player_logon(&player, logon, project)?, &player, session)?;
     if token_logon(&token) != Ok(logon) {
         return Err(Stage::Token);
     }
@@ -416,7 +421,7 @@ fn host(request: &Request) -> Result<(), Stage> {
         r#""{exe}" {command} {} {} "{name}" {}"#,
         request.pipe, request.seat, request.parent
     );
-    start(&token, &player, logon, exe, &line, CREATE_NO_WINDOW).ok_or(Stage::Worker)?;
+    start(&token, &player, logon, exe, &line, project).ok_or(Stage::Worker)?;
     Ok(())
 }
 
@@ -533,7 +538,7 @@ fn logon_sid([high, low]: [u32; 2]) -> [u8; 20] {
 
 /// A new batch logon of one local account. It has no password, so it carries
 /// no network credentials and is confined to this computer.
-fn player_logon(player: &Sid, logon: [u32; 2]) -> Result<OwnedHandle, Stage> {
+fn player_logon(player: &Sid, logon: [u32; 2], project: Project<'_>) -> Result<OwnedHandle, Stage> {
     let (mut name, mut domain) = ([0u16; 257], [0u16; 257]);
     let (mut name_len, mut domain_len, mut kind) = (257, 257, 0);
     // SAFETY: the account buffer holds a validated SID after its length, and
@@ -566,12 +571,12 @@ fn player_logon(player: &Sid, logon: [u32; 2]) -> Result<OwnedHandle, Stage> {
         MaximumLength: b.len() as u16,
         Buffer: b.as_mut_ptr().cast(),
     };
-    let mut origin = *b"StreamingHost";
+    let mut origin = project.logon_origin();
     let mut package_name = *b"MICROSOFT_AUTHENTICATION_PACKAGE_V1_0";
     let origin = text(&mut origin);
     let package_name = text(&mut package_name);
     let source = TOKEN_SOURCE {
-        SourceName: b"StrmHost".map(|c| c as _),
+        SourceName: project.token_source().map(|c| c as _),
         SourceIdentifier: LUID::default(),
     };
     // SAFETY: every pointer refers to a live local or to the request buffer,
@@ -739,37 +744,14 @@ fn limited(full: OwnedHandle, player: &Sid, seat: u32) -> Result<OwnedHandle, St
     .ok_or(Stage::Token)
 }
 
-fn open_worker_log(local_data: &Path) -> std::io::Result<std::fs::File> {
-    let folder = local_data.join("streaming-host");
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join("isolated-desktop.log");
-    let _ = std::fs::rename(&path, folder.join("isolated-desktop.previous.log"));
-    std::fs::File::create(path)
-}
-
-#[test]
-fn worker_log_rotates_in_the_host_directory() -> std::io::Result<()> {
-    use std::io::Write;
-    let root = std::env::temp_dir().join(format!("seat-log-test-{}", std::process::id()));
-    std::fs::create_dir(&root)?;
-    open_worker_log(&root)?.write_all(b"first")?;
-    open_worker_log(&root)?.write_all(b"second")?;
-    let folder = root.join("streaming-host");
-    assert_eq!(
-        std::fs::read(folder.join("isolated-desktop.previous.log"))?,
-        b"first"
-    );
-    assert_eq!(
-        std::fs::read(folder.join("isolated-desktop.log"))?,
-        b"second"
-    );
-    std::fs::remove_dir_all(root)
-}
-
 /// The worker has no console. Keep its warnings, and those of the previous
 /// desktop, in the player's own profile. Impersonation makes Windows apply the
 /// player's file access, so this helper never writes with its own rights.
-fn worker_log(token: &OwnedHandle, env: *const core::ffi::c_void) -> Option<std::fs::File> {
+fn worker_log(
+    project: Project<'_>,
+    token: &OwnedHandle,
+    env: *const core::ffi::c_void,
+) -> Option<std::fs::File> {
     let mut cursor = env.cast::<u16>();
     // SAFETY: Windows supplied this double-NUL-terminated block.
     let local_data = unsafe {
@@ -791,7 +773,7 @@ fn worker_log(token: &OwnedHandle, env: *const core::ffi::c_void) -> Option<std:
     if unsafe { ImpersonateLoggedOnUser(token.as_raw_handle()) } == 0 {
         return None;
     }
-    let file = open_worker_log(&local_data);
+    let file = project.open_worker_log(&local_data);
     // SAFETY: a helper that cannot drop the borrowed identity must not go on.
     if unsafe { RevertToSelf() } == 0 {
         std::process::exit(Stage::Worker as i32);
@@ -816,7 +798,7 @@ fn start(
     logon: [u32; 2],
     exe: &str,
     line: &str,
-    flags: u32,
+    project: Project<'_>,
 ) -> Option<Child> {
     let mut env = null_mut();
     // SAFETY: Windows builds the player's own block, with nothing from this
@@ -826,9 +808,16 @@ fn start(
             return None;
         }
         let child = {
-            let log = worker_log(token, env);
+            let log = worker_log(project, token, env);
             let block = extended(env.cast(), console_steam());
-            Child::create(token, exe, line, block.as_ptr().cast(), flags, log.as_ref())
+            Child::create(
+                token,
+                exe,
+                line,
+                block.as_ptr().cast(),
+                CREATE_NO_WINDOW,
+                log.as_ref(),
+            )
         };
         DestroyEnvironmentBlock(env);
         child?
