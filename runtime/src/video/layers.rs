@@ -181,6 +181,10 @@ pub(super) trait Renderer {
     fn fixed_queue(&self) -> bool {
         false
     }
+    #[cfg(target_os = "linux")]
+    fn replacement_time(&self, _fps: i32) -> bool {
+        false
+    }
     fn prepare_handoff(&mut self, _: &Frame, _: u64, _: bool) -> Result<()> {
         Ok(())
     }
@@ -352,6 +356,14 @@ impl RenderPolicy {
     }
 }
 
+// Even if a newer frame has decoded, the picture still needs filtering,
+// drawing and a swap. Leave at least five eighths of the interval for
+// that work. Only use local swap times from this renderer.
+#[cfg(all(target_os = "linux", sdl_presenter))]
+fn can_redraw_before_swap(last: u64, now: u64, fps: i32) -> bool {
+    fps > 0 && last != 0 && now >= last && now - last <= 375_000 / fps as u64
+}
+
 pub(super) struct SdlRenderer<'a> {
     #[cfg(target_os = "macos")]
     pub(super) metal: Option<metal::Presenter>,
@@ -359,6 +371,8 @@ pub(super) struct SdlRenderer<'a> {
     pub(super) local: Option<local::Picture>,
     pub(super) policy: &'a mut RenderPolicy,
     pub(super) trace_sample: Option<crate::diagnostics::Sample>,
+    #[cfg(all(target_os = "linux", sdl_presenter))]
+    pub(super) last_swap_us: u64,
     #[cfg(sdl_presenter)]
     pub(super) swap_lead: u64,
     #[cfg(sdl_presenter)]
@@ -410,6 +424,10 @@ impl Renderer for SdlRenderer<'_> {
             && !self.scheduled
             && self.repair.is_none()
             && self.canvas.window().subsystem().current_video_driver() == "wayland"
+    }
+    #[cfg(all(target_os = "linux", sdl_presenter))]
+    fn replacement_time(&self, fps: i32) -> bool {
+        can_redraw_before_swap(self.last_swap_us, unsafe { ml_frame_clock() }, fps)
     }
 
     #[cfg(sdl_presenter)]
@@ -636,6 +654,10 @@ impl Renderer for SdlRenderer<'_> {
         }
         #[cfg(sdl_presenter)]
         let submit = unsafe { ml_frame_clock() };
+        #[cfg(all(target_os = "linux", sdl_presenter))]
+        {
+            self.last_swap_us = submit;
+        }
         #[cfg(target_os = "linux")]
         if let Some(picture) = &mut self.local {
             picture.finish(self.canvas)?;
@@ -812,6 +834,18 @@ impl SubmitGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", sdl_presenter))]
+    #[test]
+    fn replacing_after_decode_reserves_time_for_filter_draw_and_swap() {
+        assert!(can_redraw_before_swap(10000, 13125, 120));
+        assert!(!can_redraw_before_swap(10000, 13126, 120));
+        assert!(can_redraw_before_swap(10000, 13126, 60));
+        assert!(!can_redraw_before_swap(10000, 13125, 240));
+        assert!(!can_redraw_before_swap(0, 8, 120));
+        assert!(!can_redraw_before_swap(100, 99, 120));
+        assert!(!can_redraw_before_swap(100, 101, 0));
+    }
 
     #[test]
     fn render_policy_reuses_plans_only_for_matching_frame_and_pass_conditions() -> Result<()> {

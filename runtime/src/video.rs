@@ -406,8 +406,11 @@ impl Queue {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn backlogged(&self, generation: u64, next: &AccessUnit) -> bool {
-        self.units.len() >= QUEUE_ITEMS - 2
+    pub(crate) fn backlogged(&self, generation: u64, next: &AccessUnit, has_time: bool) -> bool {
+        // With space for two more arrivals, a late replacement would
+        // trade a visible refresh for an unnecessary decode catch-up.
+        // Keep one slot free even if every draw is running late.
+        self.units.len() >= QUEUE_ITEMS - if has_time { 2 } else { 1 }
             && self
                 .peek_successor(generation, next)
                 .is_some_and(|first| !first.idr)
@@ -2152,6 +2155,8 @@ impl Output {
             local: None,
             policy: &mut self.render_policy,
             trace_sample: None,
+            #[cfg(all(sdl_presenter, target_os = "linux"))]
+            last_swap_us: 0,
             #[cfg(sdl_presenter)]
             swap_lead,
             #[cfg(sdl_presenter)]
@@ -2994,7 +2999,11 @@ impl Playback<'_> {
             && frame.1.tags[..2] == [current.sequence, current.rtp]
             && EarlyPacket::pressured(current, next, frame.3.fps, Instant::now())
             && self.renderer.fixed_queue()
-            && crate::session::vaapi_backlog(*generation, next)
+            && crate::session::vaapi_backlog(
+                *generation,
+                next,
+                self.renderer.replacement_time(frame.3.fps),
+            )
             && self
                 .early_packet
                 .download
@@ -4248,15 +4257,16 @@ mod tests {
         let mut q = Queue::default();
         q.push(unit(5, true));
         q.pop();
-        for seq in 5..=6 {
+        for seq in 5..=7 {
             let mut packet = unit(5, false);
             packet.sequence = seq;
             q.push(packet);
-            assert_eq!(q.backlogged(0, &next), seq == 6);
+            assert_eq!(q.backlogged(0, &next, true), seq >= 6);
+            assert_eq!(q.backlogged(0, &next, false), seq == 7);
         }
-        assert!(!q.backlogged(1, &next));
+        assert!(!q.backlogged(1, &next, true));
         q.break_chain();
-        assert!(!q.backlogged(0, &next));
+        assert!(!q.backlogged(0, &next, true));
     }
 
     #[cfg(target_os = "linux")]

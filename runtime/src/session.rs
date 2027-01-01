@@ -64,10 +64,10 @@ pub(crate) fn take_vaapi_successor(
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn vaapi_backlog(generation: u64, next: &AccessUnit) -> bool {
+pub(crate) fn vaapi_backlog(generation: u64, next: &AccessUnit, has_time: bool) -> bool {
     INGRESS.try_lock().ok().is_some_and(|slot| {
         slot.as_ref()
-            .is_some_and(|queue| queue.backlogged(generation, next))
+            .is_some_and(|queue| queue.backlogged(generation, next, has_time))
     })
 }
 
