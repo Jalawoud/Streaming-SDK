@@ -517,7 +517,12 @@ fn vaapi_nodes() -> Vec<PathBuf> {
         else {
             continue;
         };
-        if entry.file_type().is_ok_and(|t| t.is_char_device()) {
+        // A bind mount can cover a regular file. The directory entry describes
+        // that placeholder. Stat the mounted node without following symlinks.
+        if entry
+            .metadata()
+            .is_ok_and(|m| m.file_type().is_char_device())
+        {
             nodes.push((index, entry.path()));
         }
     }
@@ -4864,6 +4869,19 @@ mod tests {
         playback.service_handoff()?;
         assert_eq!(playback.spare.as_ref().unwrap().id, resumed + 5);
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run with tests/check-mounted-render-nodes.sh and the runtime test binary"]
+    fn vaapi_discovers_individually_mounted_nodes() {
+        assert_eq!(
+            vaapi_nodes(),
+            [
+                PathBuf::from("/dev/dri/renderD129"),
+                PathBuf::from("/dev/dri/renderD131"),
+            ]
+        );
     }
 
     #[cfg(target_os = "linux")]
