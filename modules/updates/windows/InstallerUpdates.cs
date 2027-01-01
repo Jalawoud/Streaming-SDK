@@ -11,23 +11,30 @@ using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
+#if !LINUX_SETUP
 using System.Windows.Forms;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+#endif
 
 namespace Streaming.Distribution {
     internal static class InstallerUpdates {
+#if !LINUX_SETUP
         // Product and Version are constants supplied by the distribution build.
         static readonly string Name = Distribution.Product;
         static readonly string Setup = Name + "Setup.exe";
         static readonly string Repo = "Nonary/" + Name;
         static readonly string Key = @"HKEY_CURRENT_USER\Software\Nonary\" + Name + @"\Installer";
         static readonly Version Current = new Version(Distribution.Version);
+        internal static Offer Select(Release[] releases, string channel) =>
+            Select(releases, channel, Repo, Setup, Current);
+#endif
         const int Limit = 512 * 1024 * 1024;
         const string Off = "Off", Stable = "Stable", Preview = "Pre-Release";
         internal sealed class Offer {
             internal Version Version;
             internal Asset File;
+            internal bool Prerelease;
         }
 #pragma warning disable 0649
         [DataContract]
@@ -42,7 +49,7 @@ namespace Streaming.Distribution {
             [DataMember] public long size;
         }
 #pragma warning restore 0649
-        internal static Offer Select(Release[] releases, string channel) {
+        internal static Offer Select(Release[] releases, string channel, string repo, string setup, Version current) {
             if (channel != Stable && channel != Preview) return null;
             Offer best = null;
             foreach (var release in releases) {
@@ -52,19 +59,35 @@ namespace Streaming.Distribution {
                 var match = Regex.Match(tag, @"\Av?(\d{1,3}\.\d{1,3}\.\d{1,5})(-[a-zA-Z0-9.-]+)?\z");
                 if (!match.Success || (channel == Stable && (release.prerelease || match.Groups[2].Success))) continue;
                 Version version;
-                if (!Version.TryParse(match.Groups[1].Value, out version) || version <= Current ||
+                if (!Version.TryParse(match.Groups[1].Value, out version) || version <= current ||
                     version.Major > 255 || version.Minor > 255 || version.Build > 65535 ||
                     (best != null && version <= best.Version)) continue;
-                var files = release.assets.Where(a => a != null && a.name == Setup).ToArray();
+                var files = release.assets.Where(a => a != null && a.name == setup).ToArray();
                 if (files.Length != 1) continue;
                 var asset = files[0];
                 if (asset.state != "uploaded" || asset.size <= 0 || asset.size > Limit ||
                     !Regex.IsMatch(asset.digest ?? "", @"\Asha256:[0-9a-f]{64}\z") ||
-                    asset.browser_download_url != "https://github.com/" + Repo + "/releases/download/" + tag + "/" + Setup) continue;
-                best = new Offer {Version = version, File = asset};
+                    asset.browser_download_url != "https://github.com/" + repo + "/releases/download/" + tag + "/" + setup) continue;
+                best = new Offer {Version = version, File = asset,
+                                  Prerelease = release.prerelease || match.Groups[2].Success};
             }
             return best;
         }
+        internal static void Copy(Stream input, Stream output, long limit) {
+            var bytes = new byte[65536];
+            int n;
+            while ((n = input.Read(bytes, 0, bytes.Length)) > 0) {
+                limit -= n;
+                if (limit < 0) throw new InvalidDataException("Release download is larger than expected.");
+                output.Write(bytes, 0, n);
+            }
+        }
+        internal static bool Matches(Stream file, Asset asset) {
+            file.Position = 0;
+            using (var sha = SHA256.Create())
+                return file.Length == asset.size && "sha256:" + BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() == asset.digest;
+        }
+#if !LINUX_SETUP
         static HttpWebResponse Get(string url, bool asset) {
             for (int hop = 0; hop < 3; hop++) {
                 var request = (HttpWebRequest)WebRequest.Create(url);
@@ -83,15 +106,6 @@ namespace Streaming.Distribution {
             }
             throw new IOException("Unexpected release redirect.");
         }
-        internal static void Copy(Stream input, Stream output, long limit) {
-            var bytes = new byte[65536];
-            int n;
-            while ((n = input.Read(bytes, 0, bytes.Length)) > 0) {
-                limit -= n;
-                if (limit < 0) throw new InvalidDataException("Release download is larger than expected.");
-                output.Write(bytes, 0, n);
-            }
-        }
         internal static Offer ReadOffer(Stream input, string channel) {
             using (var data = new MemoryStream()) {
                 Copy(input, data, 8 << 20);
@@ -102,11 +116,6 @@ namespace Streaming.Distribution {
         internal static Offer Check(string channel) {
             using (var response = Get("https://api.github.com/repos/" + Repo + "/releases?per_page=30", false))
                 return ReadOffer(response.GetResponseStream(), channel);
-        }
-        internal static bool Matches(Stream file, Asset asset) {
-            file.Position = 0;
-            using (var sha = SHA256.Create())
-                return file.Length == asset.size && "sha256:" + BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() == asset.digest;
         }
         static string Channel() { return Registry.GetValue(Key, "Channel", Off) as string ?? Off; }
         static void Apply(Offer offer, string channel) {
@@ -196,5 +205,6 @@ namespace Streaming.Distribution {
                 return 1;
             }
         }
+#endif
     }
 }

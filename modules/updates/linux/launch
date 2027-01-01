@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "${0%/*}" && pwd -P)
+exec "$here/runtime/lib/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$here/runtime/lib" \
+     "$here/runtime/bin/python3" -IB "$here/runtime.py" "$@"
