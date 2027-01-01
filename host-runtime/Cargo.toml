@@ -11,7 +11,7 @@ name = "streaming-host"
 path = "src/main.rs"
 
 [workspace]
-members = ["crates/core", "crates/gamepad-reports", "crates/module-state", "crates/multiuser", "crates/windows-capture"]
+members = ["crates/linux-seat", "crates/core", "crates/gamepad-reports", "crates/module-state", "crates/multiuser", "crates/windows-capture"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -37,7 +37,7 @@ disallowed_methods = "deny"
 desktop-shell = ["dep:streaming-desktop", "dep:percent-encoding"]
 host-service = ["dep:data-encoding"]
 default = ["bundled", "desktop-text", "session-menu", "multiuser"]
-multiuser = ["dep:streaming-host-multiuser", "dep:streaming-security"]
+multiuser = ["dep:streaming-host-linux-seat", "dep:streaming-host-multiuser", "dep:streaming-security"]
 session-menu = ["dep:streaming-host-remote-sessions"]
 desktop-text = ["dep:streaming-redirection"]
 bundled = ["dep:streaming-host-apollo"]
@@ -92,3 +92,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("vibesh
 
 [lints.clippy]
 disallowed_methods = "deny"
+
+[target.'cfg(target_os = "linux")'.dependencies.streaming-host-linux-seat]
+path = "crates/linux-seat"
+optional = true
+
+[[example]]
+name = "linux_seat_worker"
+required-features = ["multiuser"]

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{io::Write, sync::atomic::AtomicU32};
 use streaming_host_sdk::{
-    session::{WorkerChannel, WorkerDiagnostic, WorkerFactory},
+    session::{DesktopMode, DesktopWorkerFactory, WorkerChannel, WorkerDiagnostic, WorkerFactory},
     settings::Values,
 };
 use streaming_security::callbacks::{Callback, Callbacks};
@@ -25,7 +25,7 @@ pub(crate) struct Broker {
     callbacks: Callbacks,
     provider: &'static str,
     feature_grant: Callbacks,
-    factory: WorkerFactory,
+    factory: DesktopWorkerFactory,
     seats: Mutex<BTreeMap<Owner, Arc<Seat>>>,
 }
 
@@ -166,11 +166,27 @@ impl Pairing {
     /// Resolve the original declaration by its trusted owner and launch
     /// family. A worker cannot substitute a new selector or capability probe.
     pub fn with_session_worker(
-        mut self,
+        self,
         owner: &str,
         namespace: &str,
         capability: &'static str,
         factory: WorkerFactory,
+    ) -> Result<Self, Error> {
+        self.with_desktop_worker(
+            owner,
+            namespace,
+            capability,
+            Box::new(move |id, mode, settings| factory(id, mode.width, mode.height, settings)),
+        )
+    }
+
+    /// Select a mode-aware worker under the same exclusive feature grant.
+    pub fn with_desktop_worker(
+        mut self,
+        owner: &str,
+        namespace: &str,
+        capability: &'static str,
+        factory: DesktopWorkerFactory,
     ) -> Result<Self, Error> {
         let (feature, feature_grant) = self
             .extensions
@@ -383,6 +399,11 @@ impl Broker {
             .host
             .records
             .get(&format!("client-provider/{}", client.id))?;
+        let psmap = fields
+            .get("psmap")
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or_default();
+        let mut hdr = false;
         let data = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -393,6 +414,12 @@ impl Broker {
             // Only transfer the selected app and media/input settings. The
             // console database, other pairings and protected stores stay local.
             let options = pairing.config.snapshot()?.value;
+            hdr = super::effective_hdr_request(
+                fields.get("hdrMode").is_some_and(|s| s.as_ref() == "1"),
+                options
+                    .option("dd_hdr_request_override")
+                    .and_then(Value::as_str),
+            );
             let mut settings = serde_json::json!({});
             for key in [
                 "keyboard",
@@ -505,7 +532,14 @@ impl Broker {
                                 .is_some_and(|p| p.host.trusted(&cert) == Ok(true))
                     };
                     let channel = if authorized() {
-                        (broker.factory)(&id, mode.width, mode.height, &seat.preferences)
+                        let requested = DesktopMode {
+                            width: mode.width,
+                            height: mode.height,
+                            fps: mode.fps,
+                            hdr,
+                            playstation_mask: psmap,
+                        };
+                        (broker.factory)(&id, requested, &seat.preferences)
                             .map_err(|e| diagnostic("Desktop worker startup", &e))
                     } else {
                         Err("Desktop worker authorization was withdrawn before startup".into())

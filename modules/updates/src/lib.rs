@@ -280,7 +280,7 @@ impl<'a> Store<'a> {
         let Some(source) = source else {
             return Ok(None);
         };
-        if m.contract == "client-worker/3" && !source.native {
+        if matches!(m.contract, "client-worker/3" | "linux-seat-worker/1") && !source.native {
             return Ok(None);
         }
         if matches!(m.id, "host.input.devices" | "client.input.devices")

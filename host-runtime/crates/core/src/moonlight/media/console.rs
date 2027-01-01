@@ -58,7 +58,11 @@ impl Transition {
                     _ => return Err(io::ErrorKind::PermissionDenied.into()),
                 }
             } else {
-                let session = desktop.display.session.clone();
+                let session = desktop
+                    .display
+                    .session
+                    .clone()
+                    .ok_or(io::ErrorKind::PermissionDenied)?;
                 let (send, reply) = mpsc::sync_channel(1);
                 thread::Builder::new()
                     .name("plasma-display-handoff".into())

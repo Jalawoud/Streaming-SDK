@@ -74,6 +74,8 @@ fn inventory_for(verified: bool) -> Vec<Module<'static>> {
         streaming_host_windows_capture::MODULE,
         #[cfg(all(windows, feature = "multiuser"))]
         streaming_host_seat_helpers::MODULE,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "multiuser"))]
+        streaming_host_linux_seat::MODULE,
     ];
     // A verified console can only be replaced by the distribution. This
     // also applies to custom sources supplied outside the built-in channels.

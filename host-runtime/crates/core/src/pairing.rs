@@ -356,7 +356,7 @@ impl Pairing {
         })
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn temporary() -> Result<Self, Error> {
         let db = streaming_host_module_state::Database::in_memory()?;
         let host = Identity::temporary(&db)?;
@@ -873,7 +873,7 @@ impl Pairing {
             .unwrap_or_else(|error| error.into_inner());
         let mut attempts = self.live();
         self.host.forget(cert)?;
-        #[cfg(all(moonlight_host, any(windows, test)))]
+        #[cfg(all(moonlight_host, any(windows, target_os = "linux", test)))]
         if let Some(broker) = &self.extensions.broker {
             broker.update(cert, false, crate::client::access::Grants(0));
         }
@@ -938,7 +938,7 @@ impl Pairing {
     }
 
     pub(crate) fn connected(&self, cert: &[u8]) -> bool {
-        #[cfg(all(moonlight_host, any(windows, test)))]
+        #[cfg(all(moonlight_host, any(windows, target_os = "linux", test)))]
         if self
             .extensions
             .broker
@@ -971,7 +971,7 @@ impl Pairing {
                 .filter_map(std::sync::Weak::upgrade)
                 .collect::<Vec<_>>();
             let mut disconnected = false;
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "linux", test))]
             if let Some(broker) = &self.extensions.broker {
                 disconnected |= broker.disconnect(cert);
             }
@@ -1037,7 +1037,7 @@ impl Pairing {
         #[cfg(moonlight_host)]
         let streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
         save()?;
-        #[cfg(all(moonlight_host, any(windows, test)))]
+        #[cfg(all(moonlight_host, any(windows, target_os = "linux", test)))]
         if let Some(broker) = &self.extensions.broker {
             broker.update(cert, enabled, grants);
         }

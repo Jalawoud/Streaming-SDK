@@ -84,7 +84,7 @@ account running the application.
 | [`host.input.desktop`](device-output/DESKTOP.md) | Windows keyboard and mouse device output | Next shared desktop route |
 | `host.input.controller` | Windows virtual gamepad device interface | Next host process |
 | `host.video.capture` | Windows x64 capture backend built in the Amaterasu workspace | Next host process |
-| [`host.session.seats`](seat-helpers/README.md) | Windows managed seat helpers | Next host process |
+| `host.session.seats` | [Linux private desktop worker](../host-runtime/crates/linux-seat/README.md) or [Windows managed seat helpers](seat-helpers/README.md) | Next private desktop on Linux, next host process on Windows |
 
 Build the device providers from this directory with
 `cargo build --locked --release -p streaming-host-device-output --example pointer_output`.

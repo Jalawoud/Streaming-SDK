@@ -1,6 +1,8 @@
-//! Distribution wiring for the optional Windows providers. Bind the identity,
+//! Distribution wiring for optional desktop providers. Bind the identity,
 //! grants and callbacks here. All mode and protocol choices belong to the plugin.
 use super::*;
+#[cfg(all(target_os = "linux", feature = "multiuser"))]
+use streaming_host_linux_seat as linux;
 #[cfg(all(windows, target_arch = "x86_64", feature = "multiuser"))]
 use streaming_host_multiuser as plugin;
 
@@ -8,9 +10,25 @@ pub(super) fn configure(pairing: Pairing, _host: &NetworkHost) -> Result<(Pairin
     let Some(_value) = std::env::var_os("VIBESHINE_MULTIUSER").filter(|v| v != "0") else {
         return Ok((pairing, false));
     };
-    #[cfg(not(all(windows, target_arch = "x86_64", feature = "multiuser")))]
-    return Err("multiuser requires a Windows host with the multiuser plugin".into());
+    #[cfg(not(all(
+        any(target_os = "linux", all(windows, target_arch = "x86_64")),
+        feature = "multiuser"
+    )))]
+    return Err("multiuser requires a Linux or Windows x64 host with the multiuser plugin".into());
 
+    #[cfg(all(target_os = "linux", feature = "multiuser"))]
+    {
+        let r = linux::configure(&_value, std::env::current_exe()?, None)?;
+        if r.feature.provider != linux::ID || r.status.provider != linux::ID {
+            return Err("Desktop declarations must belong to the linked provider".into());
+        }
+        let binding = r.feature.exclusive.ok_or("Missing desktop selector")?;
+        let pairing = pairing
+            .with_client_feature(r.feature)?
+            .with_device_status(r.status, r.device_status)?
+            .with_desktop_worker(linux::ID, binding.namespace, r.target, r.factory)?;
+        Ok((pairing, false))
+    }
     #[cfg(all(windows, target_arch = "x86_64", feature = "multiuser"))]
     {
         let (controller, feature) = plugin::configure(&_value, || {
@@ -131,6 +149,37 @@ pub(super) fn supervised() -> bool {
 }
 
 pub(super) fn command(_args: &[String]) -> Result<bool, Error> {
+    #[cfg(all(target_os = "linux", feature = "multiuser"))]
+    match linux::command(_args)? {
+        linux::Invocation::Unhandled => {}
+        linux::Invocation::Complete => return Ok(true),
+        linux::Invocation::Serve {
+            pipe,
+            feature,
+            lifetime: _lifetime,
+        } => {
+            if feature.provider != linux::ID {
+                return Err("Unexpected desktop provider".into());
+            }
+            let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(1024).unwrap()));
+            let host = NetworkHost::new(audit, Arc::new(StderrEmergencyLog));
+            streaming_host_core::run_desktop_worker(pipe, host, |pairing| {
+                #[cfg(feature = "bundled")]
+                let pairing = pairing.with_client_protocol(
+                    streaming_host_apollo::MODULE_ID,
+                    streaming_host_apollo::Apollo,
+                )?;
+                let mut pairing = pairing;
+                pairing.register_linux_desktop(
+                    linux::ID,
+                    linux::Screen::open,
+                    linux::Input::open,
+                )?;
+                pairing.with_client_feature(feature)
+            })?;
+            return Ok(true);
+        }
+    }
     #[cfg(all(windows, target_arch = "x86_64", feature = "multiuser"))]
     {
         if let Some((pipe, controller, feature)) = plugin::worker_command(_args)? {

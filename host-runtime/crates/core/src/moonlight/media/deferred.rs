@@ -86,7 +86,7 @@ impl Launch {
                     let result =
                         job.start(&PathBuf::from(runtime).join("vibeshine2-display"), || {
                             display
-                                .session
+                                .session?
                                 .lock()
                                 .ok()?
                                 .placement_before(capture, Instant::now() + PLAY_PLACEMENT_BUDGET)

@@ -152,6 +152,10 @@ def host(target, scratch):
 
 
 def host_native(target):
+    if target == LINUX:
+        yield "host.session.seats", target, cargo_example(
+            target, "streaming-host-runtime", "linux_seat_worker",
+            manifest=MODULES.parent / "host-runtime/Cargo.toml")
     # Linking the host updater into the converter changes the Linux exception
     # table on unrelated updater edits. Keep the converter independent.
     yield "host.input.pointer", target, cargo_example(
@@ -188,7 +192,12 @@ def main():
             if not source.stat().st_size:
                 raise ValueError(f"empty module {name}")
             destination = args.output / f"{name}--{platform}.bin"
-            shutil.copyfile(source, destination)
+            if name == "host.session.seats" and platform == LINUX:
+                with destination.open("wb") as out, source.open("rb") as worker:
+                    out.write(b"LINUX-SEAT-1\n")
+                    shutil.copyfileobj(worker, out)
+            else:
+                shutil.copyfile(source, destination)
             print(destination)
 
 

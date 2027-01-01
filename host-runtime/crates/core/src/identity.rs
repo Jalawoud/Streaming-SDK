@@ -59,7 +59,7 @@ impl Identity {
         Self::from_parts(db, devices, (id, cert, private))
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn temporary(db: &Database) -> Result<Self, Error> {
         crate::catalog_store::initialize(db)?;
         let (_, devices) = db.initialize_builtin("vibeshine-core", |_, _| Ok(()))?;

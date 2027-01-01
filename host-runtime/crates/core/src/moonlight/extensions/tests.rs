@@ -1620,3 +1620,85 @@ fn stream_provider_stacks_audio_checks_and_claims_only_the_controller() {
             .is_err()
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_desktop_rejects_replacement_but_keeps_filters_and_other_workers()
+-> Result<(), crate::Error> {
+    use streaming_host_display_engine::capture::VirtualScreenCapture;
+
+    let order = Arc::default();
+    let mut pairing = Pairing::temporary()?.with_stream_hooks(Native(Arc::clone(&order), "before"));
+    let (sink, warnings) = mpsc::channel();
+    pairing.protocol.logger = Logger::with_diagnostics(move |record| {
+        if let streaming_host_sdk::logging::Diagnostic::Warning(w) = record {
+            sink.send(w.reason.clone()).unwrap();
+        }
+        Err(std::io::Error::other("diagnostics unavailable"))
+    });
+    let register = |p: &mut Pairing, owner: &'static str| {
+        p.register_linux_desktop::<VirtualScreenCapture, Device>(
+            owner,
+            |_, _, _, _| panic!("registration must not open a display"),
+            |_| Ok(Device::default()),
+        )
+    };
+    assert!(register(&mut pairing, "bad id").is_err());
+    assert!(pairing.extensions.linux_desktop.is_none());
+    register(&mut pairing, "primary")?;
+    let original = pairing.extensions.linux_desktop.clone().unwrap();
+    for owner in ["primary", "competitor"] {
+        let error = pairing
+            .register_linux_desktop::<VirtualScreenCapture, Device>(
+                owner,
+                |_, _, _, _| panic!("conflicting capture must not run"),
+                |_| panic!("conflicting input must not run"),
+            )
+            .unwrap_err();
+        let reason = error.to_string();
+        assert!(reason.contains("primary") && reason.contains(owner));
+        let selected = pairing.extensions.linux_desktop.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&selected.capture, &original.capture));
+        assert!(Arc::ptr_eq(&selected.input, &original.input));
+    }
+    let warnings: Vec<_> = warnings.try_iter().collect();
+    assert_eq!(warnings.len(), 3);
+    assert!(warnings[2].contains("primary") && warnings[2].contains("competitor"));
+    let mut other = Pairing::temporary()?;
+    register(&mut other, "competitor")?;
+
+    let pairing = pairing.with_stream_hooks(Native(Arc::clone(&order), "after"));
+    let (mut hooks, _watch) = bind(&pairing.extensions, None);
+    hooks.linux_desktop = pairing.extensions.linux_desktop.clone();
+    let scope = ProviderScope::new(Logger::stderr("test"));
+    assert_eq!(hooks.capture(&scope.context()).len(), 2);
+    let selected = pairing.extensions.linux_desktop.as_ref().unwrap();
+    let input = (selected.input)(Logger::stderr("test"), hooks).unwrap();
+    input
+        .submit(InputEvent::GamepadState {
+            pad: 3,
+            active_mask: 8,
+            buttons: 18,
+            left_trigger: 0,
+            right_trigger: 0,
+            left_x: 0,
+            left_y: 700,
+            right_x: 0,
+            right_y: i16::MAX,
+        })
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), ["before", "after"]);
+    assert_eq!(
+        input.poll_feedback().unwrap().wait().unwrap(),
+        [GamepadFeedback {
+            pad: 3,
+            effect: GamepadEffect::Rumble {
+                low: 1000,
+                high: 2000
+            }
+        }]
+    );
+    Ok(())
+}

@@ -1,0 +1,18 @@
+# Linux Multiuser
+
+The optional `multiuser` feature registers the Linux provider on hosts configured with `VIBESHINE_MULTIUSER=1`. Leave the variable unset or set it to `0` to omit all seat advertisements. The host's ordinary pairing, launch grants, device preferences and session generation checks apply. Tsuki shows **Launch in isolated session** in game options after refreshing the paired library. The standard Play, Resume and Quit actions retain their existing routes.
+
+## Components
+
+* The console registers the provider's exclusive launch selector and status. On an authorized launch the SDK passes the paired device ID, negotiated mode, controller mask and provider settings to the worker factory. The console retains its pairing database, profile lock and display lease.
+* The worker runs a private KWin compositor and Xwayland, session bus and audio server as the host user. Each pairing has a separate write layer under `~/.local/state/amaterasu/linux-seats`. This separates desktop sessions under one account. Only run trusted applications. Steam uses an offline view, and game writes and saves can differ from the console.
+* Capture and input are registered together. Reopening capture uses the same private display. The display service assigns a dedicated DRM card and the capture broker verifies the lease. A worker cannot select a console connector.
+* Linux x86-64 builds expose the SDK module `host.session.seats` with contract `linux-seat-worker/1`. The release builder wraps the worker executable in a `LINUX-SEAT-1` line followed by the ELF bytes. Each new desktop selects a signed worker or uses the bundled worker if none was selected. An invalid selected worker fails that launch. An existing desktop keeps its original worker. The host adapter, display helper and capture service are separate installation components.
+
+## Setup and checks
+
+Build with KWin and Qt 6 development headers, XCB with XTEST, GBM, EGL, GLESv2 and optionally FUSE 3 for gamepads. The private session needs bubblewrap with overlay support, KWin Wayland, Xwayland, PipeWire, WirePlumber and PulseAudio tools. The system needs the host's Virtual Screen driver and a compatible render node.
+
+In Amaterasu, use `bash packaging/linux/deploy-virtual-screen --private-seats` while idle, or pass `--private-seats` to the staged Virtual Screen installer. Use the same service UID for the capture and seat sockets. Set `AMATERASU_SEAT_RENDER_NODE` if the private compositor should use a different GPU. Run `vibeshine-core linux-seat-check` as the service account before enabling the provider. This check uses a disposable home and an offline fixture. It does not start a game. For a service with NoNewPrivileges, set `AMATERASU_SEAT_PAD_SOCKET` to the per-user gamepad service socket when configured.
+
+Set `VIBESHINE_MULTIUSER=1` on the graphical host process and reopen the library. Use `vibeshine-core modules list` to inspect the worker contract. Build the signed feed inputs with the SDK's normal host release builder. A worker update does not change which hosts have Multiuser enabled.

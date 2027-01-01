@@ -187,6 +187,30 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
+    #[cfg(target_os = "linux")]
+    fn open_capture(
+        &self,
+        display: &DisplayHold,
+        retained: &CaptureRetention,
+        observers: Option<&std::path::Path>,
+    ) -> Result<CaptureLayer<VirtualFrame>, LayerError> {
+        if let Some(private) = &self.hooks.linux_desktop {
+            return (private.capture)(
+                self.logger.clone(),
+                self.hooks.clone(),
+                retained,
+                display.mode,
+            );
+        }
+        self.pairing.virtual_screen().start_pinned(
+            display.source,
+            retained,
+            observers,
+            self.hooks.clone(),
+            display.render,
+        )
+    }
+
     pub(super) fn stopped(&self) -> bool {
         #[cfg(windows)]
         if self.pairing.greeter_client.is_some() && !crate::capture::desktop::login_active() {
@@ -278,7 +302,7 @@ impl Context<'_> {
 #[cfg(target_os = "linux")]
 #[derive(Clone)]
 pub(super) struct DisplayHold {
-    session: Arc<Mutex<streaming_host_display_engine::linux::Session>>,
+    session: Option<Arc<Mutex<streaming_host_display_engine::linux::Session>>>,
     pub(super) mode: super::negotiation::Mode,
     render: streaming_host_display_engine::Mode,
     pub(super) source: VirtualScreenSource,
@@ -294,9 +318,8 @@ impl DisplayHold {
             .is_some_and(|monitor| monitor.source == self.source)
             && self
                 .session
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .monitor_ready()
+                .as_ref()
+                .is_some_and(|s| s.lock().unwrap_or_else(|e| e.into_inner()).monitor_ready())
     }
 
     pub(super) fn for_other_role(&self) -> Self {
@@ -304,10 +327,10 @@ impl DisplayHold {
     }
 
     pub(super) fn owned_virtual(&self) -> bool {
-        self.session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .route()
+        let Some(session) = &self.session else {
+            return false;
+        };
+        session.lock().unwrap_or_else(|e| e.into_inner()).route()
             == streaming_host_display_engine::linux::Route::Owned
     }
 }
@@ -338,7 +361,7 @@ impl DisplayHold {
         .unwrap();
         Self {
             share_owner: None,
-            session: Arc::new(Mutex::new(session)),
+            session: Some(Arc::new(Mutex::new(session))),
             mode,
             render: super::compatibility::display_mode(mode, None),
             source,
@@ -351,8 +374,6 @@ struct Desktop {
     #[cfg(target_os = "linux")]
     foreground: Option<super::rtx_hdr::Foreground>,
     retained: CaptureRetention,
-    #[cfg(target_os = "linux")]
-    source: VirtualScreenSource,
     #[cfg(target_os = "linux")]
     observers: Option<PathBuf>,
     #[cfg(windows)]
@@ -403,6 +424,8 @@ impl Prepared {
         desktop
             .display
             .session
+            .as_ref()
+            .ok_or_else(|| io::Error::other("The worker owns its display"))?
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .placement_before(desktop.placement_capture, deadline)
@@ -556,6 +579,18 @@ pub(super) fn prepare(
     let mut sdr_retry = false;
     let display = if let Some(display) = color_retry.resume {
         display.clone()
+    } else if ctx.hooks.linux_desktop.is_some() {
+        DisplayHold {
+            session: None,
+            mode: config.mode,
+            render: super::compatibility::display_mode(config.mode, None),
+            share_owner: None,
+            hdr_prepared: false,
+            source: VirtualScreenSource {
+                connector: 0,
+                card: None,
+            },
+        }
     } else {
         let monitor = ctx.hooks.client.as_ref().and_then(|s| s.remote_monitor());
         let source = monitor
@@ -697,7 +732,7 @@ pub(super) fn prepare(
                 .as_ref()
                 .filter(|_| session.owned_extension())
                 .map(|s| s.client.id.clone()),
-            session: Arc::new(Mutex::new(session)),
+            session: Some(Arc::new(Mutex::new(session))),
             mode: config.mode,
             render: display_mode,
             source,
@@ -708,8 +743,8 @@ pub(super) fn prepare(
     let render = display.render;
     let source = display.source;
     let hdr_prepared = display.hdr_prepared;
-    let (route, wayland) = {
-        let session = display.session.lock().unwrap_or_else(|e| e.into_inner());
+    let (route, wayland) = if let Some(session) = &display.session {
+        let session = session.lock().unwrap_or_else(|e| e.into_inner());
         if config.rtx_hdr.is_some() && session.owns_sdr() {
             // Reusing a paused application must not admit a stale PQ frame.
             sdr_retry = true;
@@ -718,18 +753,18 @@ pub(super) fn prepare(
             }
         }
         (session.route(), session.is_wayland())
+    } else {
+        (streaming_host_display_engine::linux::Route::Existing, false)
     };
-    let retained = VideoLayer::start(move || {
-        Ok(super::hdr_edid::frame_hooks(source, wayland).wrap(KeepFrame))
-    })?;
-    let capture = screen
-        .start_pinned(
-            source,
-            &retained,
-            observers.as_deref(),
-            ctx.hooks.clone(),
-            render,
-        )
+    let retained = if ctx.hooks.linux_desktop.is_some() {
+        VideoLayer::start(|| Ok(KeepFrame))?
+    } else {
+        VideoLayer::start(
+            move || Ok(super::hdr_edid::frame_hooks(source, wayland).wrap(KeepFrame)),
+        )?
+    };
+    let capture = ctx
+        .open_capture(&display, &retained, observers.as_deref())
         .inspect_err(|error| {
             if !ctx.stopped() {
                 let (cause, evidence) = route_failure(CAPTURE_ROUTE, error);
@@ -889,7 +924,6 @@ pub(super) fn prepare(
         desktop: Some(Desktop {
             foreground: None,
             retained,
-            source,
             observers,
             display,
             launch_color,
@@ -1890,12 +1924,12 @@ fn stream(
                                     == (expected.mode.width, expected.mode.height)
                                 && now >= next_sdr_repair
                             {
-                                desktop
-                                    .display
-                                    .session
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .request_sdr_repair();
+                                if let Some(session) = &desktop.display.session {
+                                    session
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .request_sdr_repair();
+                                }
                                 next_sdr_repair = now + Duration::from_secs(1);
                             }
                             let since = capture_mismatch.get_or_insert_with(|| {
@@ -2016,12 +2050,10 @@ fn stream(
                 #[cfg(not(windows))]
                 if needs_reopen {
                     #[cfg(target_os = "linux")]
-                    let reopened = ctx.pairing.virtual_screen().start_pinned(
-                        desktop.source,
+                    let reopened = ctx.open_capture(
+                        &desktop.display,
                         &desktop.retained,
                         desktop.observers.as_deref(),
-                        ctx.hooks.clone(),
-                        desktop.display.render,
                     );
                     #[cfg(target_os = "macos")]
                     let reopened = desktop.display.open(ctx, &desktop.retained);
@@ -2423,6 +2455,10 @@ fn open_input_for_desktop(
             let provider = crate::client::input::ViewOnly(context.logger().clone());
             Ok(feedback.wrap(apply.wrap(provider)))
         });
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(private) = hooks.linux_desktop.clone() {
+        return (private.input)(logger.clone(), hooks);
     }
     InputLayer::start_with_context(logger.clone(), move |context| {
         #[cfg(windows)]

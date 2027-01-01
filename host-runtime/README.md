@@ -88,7 +88,7 @@ individually. Platform constraints still apply.
 | `bundled` | Built-in Apollo protocol provider |
 | `desktop-text` | Desktop text redirection and grants |
 | `session-menu` | Built-in remote session menu |
-| `multiuser` | [Windows managed seats](crates/multiuser/README.md) |
+| `multiuser` | [Linux private desktops](crates/linux-seat/README.md) and [Windows managed seats](crates/multiuser/README.md) |
 
 The SDK includes [Windows capture](crates/windows-capture/README.md),
 gamepad report handling and the [Proton limiter hook](proton/).

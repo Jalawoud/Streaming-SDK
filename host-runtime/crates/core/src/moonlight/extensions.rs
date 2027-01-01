@@ -97,12 +97,14 @@ impl FeatureRegistration {
 
 #[derive(Clone, Default)]
 pub(crate) struct Extensions {
+    #[cfg(target_os = "linux")]
+    pub(super) linux_desktop: Option<super::linux_desktop::Desktop>,
     #[cfg(any(target_os = "linux", windows))]
     media_sources: media_sources::Sources,
     #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
     pub(super) controller_pcm: Option<ControllerPcm>,
     pub(super) managed_desktop: bool,
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) broker: Option<Arc<super::worker::Broker>>,
     #[cfg(windows)]
     pub(super) remote_output: Option<crate::capture::CaptureOutput>,
@@ -228,7 +230,7 @@ impl Extensions {
             || self.has_selector(key)
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(super) fn worker_target(
         &self,
         owner: &str,
@@ -599,6 +601,8 @@ impl Extensions {
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {
+    #[cfg(target_os = "linux")]
+    pub(super) linux_desktop: Option<super::linux_desktop::Desktop>,
     pub(super) connection_id: Option<u64>,
     bound: Option<Arc<Bound>>,
     #[cfg(target_os = "macos")]
@@ -826,7 +830,11 @@ impl Bindings {
             },
         );
         if let Some(client) = self.client.clone() {
-            if client.supports_pointer(crate::client::access::MOUSE) {
+            #[cfg(target_os = "linux")]
+            let system_pointer = self.linux_desktop.is_none();
+            #[cfg(not(target_os = "linux"))]
+            let system_pointer = true;
+            if system_pointer && client.supports_pointer(crate::client::access::MOUSE) {
                 client.pointers.attach(&client, context);
             }
             let enabled = client.controller_enabled;

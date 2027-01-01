@@ -2,6 +2,8 @@
 //! framebuffer DMA-BUFs and their acquire fences cross the privilege boundary.
 mod grants;
 mod pool;
+mod relay;
+pub use relay::SeatRelay;
 mod snapshots;
 mod wire;
 
@@ -273,7 +275,7 @@ fn receive(
 }
 
 fn grant_denial(version: Version) -> io::Error {
-    if version == Version::VerifiedGrants {
+    if matches!(version, Version::VerifiedGrants | Version::PrivateSeat) {
         CaptureDenial::GrantDenied.into()
     } else {
         // Older brokers used this response for inconclusive I/O failures too.
@@ -292,7 +294,7 @@ fn check_grant<T>(
     authorization.or_else(|error| {
         if verified_denial(&error) {
             wire::command(socket, wire::GRANT_DENIED)?;
-        } else if version == Version::VerifiedGrants {
+        } else if matches!(version, Version::VerifiedGrants | Version::PrivateSeat) {
             wire::send_grant_check_failure(socket)?;
         } else {
             wire::send_failure(socket, &error)?;
@@ -335,7 +337,17 @@ pub fn serve_capture_broker(socket: impl AsFd, stop: impl AsFd) -> io::Result<()
     // graphical account. A group-shared control endpoint leaves ownership
     // handoffs possible without a scanout reset.
     let grants = check_grant(socket, version, SocketGrants::open(uid))?;
-    let pool = match Pool::system() {
+    let seat;
+    let selected = if version == Version::PrivateSeat {
+        seat = match pool::SeatPaths::for_source(source) {
+            Ok(paths) => paths,
+            Err(error) => return deny(socket, error),
+        };
+        seat.pool()
+    } else {
+        Pool::system()
+    };
+    let pool = match selected {
         Ok(pool) => pool,
         Err(error) => return fail(socket, error),
     };

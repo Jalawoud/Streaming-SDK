@@ -325,9 +325,9 @@ fn live_pyrowave_hdr_launch_qualifies_real_output() {
 fn exercise_rtx_transitions(ctx: &Context<'_>, prepared: &mut Prepared, mut config: Config) {
     use streaming_host_sdk::encoder::ControlResult;
     let desktop = prepared.desktop.as_ref().unwrap();
-    let session = desktop.display.session.lock().unwrap();
+    let session = desktop.display.session.as_ref().unwrap().lock().unwrap();
     assert!(session.owns_sdr());
-    let name = format!("Virtual-{}", desktop.source.connector);
+    let name = format!("Virtual-{}", desktop.display.source.connector);
     let capture = prepared.capture.as_ref().unwrap();
     let next = |pq: bool| {
         let limit = Instant::now() + Duration::from_secs(3);

@@ -12,7 +12,7 @@ mod provider;
 mod snapshot;
 
 #[cfg(target_os = "linux")]
-pub use broker::{CaptureDenial, serve_capture_broker};
+pub use broker::{CaptureDenial, SeatRelay, serve_capture_broker};
 #[cfg(target_os = "linux")]
 use linux::LinuxDeviceCapture;
 #[cfg(target_os = "linux")]

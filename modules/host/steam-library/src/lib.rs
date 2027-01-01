@@ -1222,3 +1222,7 @@ mod tests {
         assert!(result.games.is_empty());
     }
 }
+pub fn indexed_roots(root: &Path) -> Option<Vec<PathBuf>> {
+    let doc = read_document(&root.join("steamapps/libraryfolders.vdf")).ok()?;
+    library_paths(&doc).ok().filter(|paths| paths.len() <= MAX_LIBRARIES)
+}

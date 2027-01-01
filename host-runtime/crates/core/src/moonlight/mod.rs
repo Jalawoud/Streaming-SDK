@@ -27,6 +27,8 @@ mod hdr;
 mod hdr_edid;
 mod hdr_request;
 mod input;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
 pub(crate) use input::direct::Route as PointerRoute;
 #[cfg(windows)]
 pub(crate) use input::vhf::{Preference as WindowsGamepad, inspect_driver};
@@ -42,7 +44,7 @@ mod rtx_hdr;
 mod selection;
 mod settings;
 mod shared;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) mod worker;
 use shared::Channel;
 #[cfg(target_os = "linux")]
@@ -275,14 +277,14 @@ impl Drop for Launch {
 pub(crate) struct LaunchReply {
     pub xml: String,
     rollback: Option<(Weak<Channel>, Arc<AtomicBool>)>,
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     worker: Option<mpsc::Sender<bool>>,
 }
 
 impl LaunchReply {
     pub fn sent(mut self) {
         self.rollback = None;
-        #[cfg(any(windows, test))]
+        #[cfg(any(windows, target_os = "linux", test))]
         if let Some(ack) = self.worker.take() {
             let _ = ack.send(true);
         }
@@ -1441,7 +1443,7 @@ impl Sessions {
         Ok(LaunchReply {
             xml: format!("<{result}>1</{result}><sessionUrl0>rtspenc://{url}</sessionUrl0>"),
             rollback: Some((Arc::downgrade(&channel), generation)),
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "linux", test))]
             worker: None,
         })
     }
@@ -1717,6 +1719,10 @@ impl Sessions {
         );
         hooks.connection_id = Some(attempt);
         hooks.client = extension.clone();
+        #[cfg(target_os = "linux")]
+        {
+            hooks.linux_desktop = scoped.linux_desktop.clone();
+        }
         #[cfg(any(windows, target_os = "macos"))]
         {
             hooks.desktop_input = self.desktop_input.clone();

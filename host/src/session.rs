@@ -51,6 +51,25 @@ pub type WorkerFactory = Box<
         + Send
         + Sync,
 >;
+
+/// Negotiated facts for a new private desktop. Kept separate from operator
+/// settings so reconnects never change the device preference comparison.
+#[derive(Clone, Copy, Debug)]
+pub struct DesktopMode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub hdr: bool,
+    pub playstation_mask: u16,
+}
+
+/// Like WorkerFactory, with the mode needed to create a private compositor.
+#[cfg(feature = "json")]
+pub type DesktopWorkerFactory = Box<
+    dyn Fn(&str, DesktopMode, &crate::settings::Values) -> std::io::Result<WorkerChannel>
+        + Send
+        + Sync,
+>;
 pub mod processing;
 pub mod screens;
 #[cfg(feature = "worker")]

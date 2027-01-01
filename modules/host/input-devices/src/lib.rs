@@ -1135,3 +1135,9 @@ mod tests {
         provider.cleanup().expect("release the devices");
     }
 }
+#[cfg(target_os = "linux")]
+pub fn evdev(usage: u16) -> Option<u16> {
+    KEYS.iter()
+        .find(|(_, hid, _)| *hid == usage)
+        .map(|key| key.2)
+}

@@ -1167,9 +1167,9 @@ impl PairingHandler {
         }
         #[cfg(moonlight_host)]
         let worker_entry: Option<Option<(streaming_host_sdk::client::Entry, String)>> = None;
-        #[cfg(all(moonlight_host, any(windows, test)))]
+        #[cfg(all(moonlight_host, any(windows, target_os = "linux", test)))]
         let mut worker_entry = worker_entry;
-        #[cfg(all(moonlight_host, any(windows, test)))]
+        #[cfg(all(moonlight_host, any(windows, target_os = "linux", test)))]
         if let Some(broker) = &self.pairing.extensions.broker
             && fields
                 .get(broker.selector)

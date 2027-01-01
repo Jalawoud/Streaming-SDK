@@ -474,7 +474,7 @@ impl Adapter {
 
     // Only the registered provider's operator-edited fields. A request
     // parameter or another extension cannot select a desktop identity.
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn desktop_values(&self, provider: &str, record: &Value) -> Values {
         self.installed()
             .find(|p| p.id == provider)

@@ -27,6 +27,9 @@ const OPEN_WITH_GAMMA: u8 = 10;
 const OPEN_WITH_DIAGNOSTICS: u8 = 13;
 const OPEN_WITH_OUTCOMES: u8 = 14;
 const OPEN_WITH_VERIFIED_GRANTS: u8 = 15;
+// Deliberately outside the console negotiation list. An older service
+// must never retry a private OPEN against a console connector.
+const OPEN_PRIVATE_SEAT: u8 = 16;
 pub(super) const WARNING: u8 = 12;
 const WARNING_HEADER: usize = 19;
 const MAX_DIAGNOSTIC_PACKET: usize = 1024;
@@ -41,6 +44,7 @@ pub(super) enum Version {
     Diagnostics,
     Outcomes,
     VerifiedGrants,
+    PrivateSeat,
 }
 
 impl Version {
@@ -61,7 +65,10 @@ impl Version {
     }
 
     pub(super) fn transfers_outcomes(self) -> bool {
-        matches!(self, Self::Outcomes | Self::VerifiedGrants)
+        matches!(
+            self,
+            Self::Outcomes | Self::VerifiedGrants | Self::PrivateSeat
+        )
     }
 
     fn open_tag(self) -> u8 {
@@ -71,6 +78,7 @@ impl Version {
             Self::Diagnostics => OPEN_WITH_DIAGNOSTICS,
             Self::Outcomes => OPEN_WITH_OUTCOMES,
             Self::VerifiedGrants => OPEN_WITH_VERIFIED_GRANTS,
+            Self::PrivateSeat => OPEN_PRIVATE_SEAT,
         }
     }
 }
@@ -229,6 +237,7 @@ impl Packet {
             OPEN_WITH_DIAGNOSTICS => Version::Diagnostics,
             OPEN_WITH_OUTCOMES => Version::Outcomes,
             OPEN_WITH_VERIFIED_GRANTS => Version::VerifiedGrants,
+            OPEN_PRIVATE_SEAT => Version::PrivateSeat,
             _ => return Err(invalid()),
         };
         let card = self.u32(1);
@@ -363,7 +372,7 @@ fn recv_packet(socket: BorrowedFd<'_>, version: Version, flags: RecvFlags) -> io
     let limit = match version {
         Version::Legacy => MAX_DIAGNOSTIC_PACKET,
         Version::Gamma | Version::Diagnostics => FRAME_PACKET + GammaLut::MAX_WIRE_BYTES,
-        Version::Outcomes | Version::VerifiedGrants => {
+        Version::Outcomes | Version::VerifiedGrants | Version::PrivateSeat => {
             FRAME_PACKET + GammaLut::MAX_WIRE_BYTES + GAMMA_LENGTH_BYTES + MAX_DIAGNOSTIC_PACKET
         }
     };
@@ -714,7 +723,7 @@ mod tests {
             card: Some(2),
             connector: 19,
         };
-        for version in Version::PREFERRED {
+        for version in Version::PREFERRED.into_iter().chain([Version::PrivateSeat]) {
             open(client.as_fd(), source, version).unwrap();
             let packet = recv(server.as_fd()).unwrap();
             assert_eq!(packet.source(peer).unwrap(), (source, version));

@@ -72,6 +72,75 @@ pub(super) struct Pool<'a> {
     trusted_uid: u32,
 }
 
+fn identify_seat(path: &Path, card: u32) -> Option<u32> {
+    (1..=POOL_SIZE)
+        .find(|n| path == Path::new(&format!("/sys/devices/faux/vibe-seat{n}/drm/card{card}")))
+}
+
+pub(super) fn seat_number(card: u32) -> io::Result<Option<u32>> {
+    Ok(identify_seat(
+        &fs::canonicalize(format!("/sys/class/drm/card{card}"))?,
+        card,
+    ))
+}
+
+pub(super) struct SeatPaths {
+    device: PathBuf,
+    connectors: PathBuf,
+    leases: PathBuf,
+}
+
+impl SeatPaths {
+    pub(super) fn for_source(source: VirtualScreenSource) -> io::Result<Self> {
+        let card = source
+            .card
+            .ok_or_else(|| denied("private seat requires an explicit card"))?;
+        let n = seat_number(card)?.ok_or_else(|| denied("not a dedicated private seat card"))?;
+        Ok(Self {
+            device: format!("/sys/devices/faux/vibe-seat{n}/drm").into(),
+            connectors: format!("/sys/kernel/config/vibeshine-drm/vibe-seat{n}/connectors").into(),
+            leases: format!("/run/vibeshine/vkms-leases/seat{n}").into(),
+        })
+    }
+
+    pub(super) fn pool(&self) -> io::Result<Pool<'_>> {
+        Pool {
+            drm_class: Path::new("/sys/class/drm"),
+            device: &self.device,
+            connectors: &self.connectors,
+            leases: &self.leases,
+            trusted_uid: 0,
+        }
+        .verified()
+    }
+}
+
+#[test]
+fn only_separate_seat_cards_are_eligible_for_private_open() {
+    for name in [
+        "vibeshine",
+        "vibe-seat0",
+        "vibe-seat9",
+        "vibe-seat01",
+        "vibe-seat1-other",
+    ] {
+        assert_eq!(
+            identify_seat(Path::new(&format!("/sys/devices/faux/{name}/drm/card2")), 2),
+            None
+        );
+    }
+    let path = Path::new("/sys/devices/faux/vibe-seat3/drm/card12");
+    assert_eq!(identify_seat(path, 12), Some(3));
+    assert_eq!(identify_seat(path, 2), None);
+    assert!(
+        SeatPaths::for_source(VirtualScreenSource {
+            card: None,
+            connector: 1
+        })
+        .is_err()
+    );
+}
+
 impl Pool<'static> {
     pub(super) fn system() -> io::Result<Self> {
         let pool = Self {
@@ -81,6 +150,13 @@ impl Pool<'static> {
             leases: Path::new("/run/vibeshine/vkms-leases"),
             trusted_uid: 0,
         };
+        pool.verified()
+    }
+}
+
+impl Pool<'_> {
+    fn verified(self) -> io::Result<Self> {
+        let pool = self;
         for path in [pool.device, pool.connectors, pool.leases] {
             for directory in path.ancestors() {
                 require_trusted_dir(directory, pool.trusted_uid)?;
