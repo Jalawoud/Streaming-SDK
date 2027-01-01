@@ -1497,6 +1497,7 @@ pub(crate) use streaming_client_launch_sdk::Placement;
 pub struct OutputConfig {
     pub placement: Option<Placement>,
     pub display_name: Option<String>,
+    pub display_origin: Option<(i32, i32)>,
     #[cfg(linux_pyrowave)]
     pub verify_rgb: bool,
     pub providers: Providers,
@@ -1519,21 +1520,46 @@ pub(super) fn position_window_on_display(
     video: &sdl2::VideoSubsystem,
     builder: &mut sdl2::video::WindowBuilder,
     display_name: Option<&str>,
+    display_origin: Option<(i32, i32)>,
 ) -> Option<i32> {
-    let Some(wanted) = display_name.filter(|name| !name.is_empty()) else {
+    let wanted = display_name.filter(|name| !name.is_empty());
+    if wanted.is_none() && display_origin.is_none() {
         builder.position_centered();
         return None;
-    };
+    }
     let count = video.num_video_displays().unwrap_or(0);
+    let mut origin_match = None;
     for index in 0..count {
-        if video.display_name(index).is_ok_and(|name| name == wanted) {
+        let name = video.display_name(index).ok();
+        let origin = video
+            .display_bounds(index)
+            .ok()
+            .map(|bounds| (bounds.x(), bounds.y()));
+        eprintln!(
+            "[display] SDL display {index}: name={}, origin={origin:?}",
+            name.as_deref().unwrap_or("<unavailable>")
+        );
+        if name.as_deref() == wanted {
             let position = (sdl2::sys::SDL_WINDOWPOS_CENTERED_MASK | index as u32) as i32;
             builder.position(position, position);
-            eprintln!("[display] launcher screen matched SDL display {index}: {wanted}");
+            eprintln!("[display] launcher screen matched SDL display {index} by name");
             return Some(index);
         }
+        if display_origin.is_some() && origin == display_origin {
+            origin_match = Some(index);
+        }
     }
-    eprintln!("[display] launcher screen not found by SDL: {wanted}; using the default display");
+    if let Some(index) = origin_match {
+        let position = (sdl2::sys::SDL_WINDOWPOS_CENTERED_MASK | index as u32) as i32;
+        builder.position(position, position);
+        eprintln!(
+            "[display] launcher screen origin {display_origin:?} matched SDL display {index}"
+        );
+        return Some(index);
+    }
+    eprintln!(
+        "[display] launcher display target not found by SDL: name={wanted:?}, origin={display_origin:?}; using the default display"
+    );
     builder.position_centered();
     None
 }
@@ -1589,6 +1615,7 @@ pub fn with_output<T>(
         ultra_low_latency,
         presentation,
         decoder: policy,
+        display_origin,
         ..
     } = config;
     let vrr_requested = vrr.is_some_and(|v| v.0[0] == 1);
@@ -1783,6 +1810,7 @@ pub fn with_output<T>(
             overlay,
             config.hide_until_connected,
             config.display_name.as_deref(),
+            display_origin,
         )?;
         if let Some(selection) = direct_policy {
             selection.check()?;
@@ -1908,6 +1936,7 @@ pub fn with_output<T>(
         config.hide_until_connected,
         presentation.map_or(WindowMode::Windowed, |p| p.window),
         config.display_name.as_deref(),
+        display_origin,
         config.placement,
         #[cfg(sdl_presenter)]
         pacing,
@@ -1982,6 +2011,7 @@ impl Output {
         initially_hidden: bool,
         window_mode: WindowMode,
         display_name: Option<&str>,
+        display_origin: Option<(i32, i32)>,
         placement: Option<Placement>,
         #[cfg(sdl_presenter)] pacing: wayland_pacing::Request,
         #[cfg(sdl_presenter)] smoothing: Option<(
@@ -2038,7 +2068,8 @@ impl Output {
                 mode.width,
                 mode.height,
             );
-            let display_index = position_window_on_display(&video, &mut builder, display_name);
+            let display_index =
+                position_window_on_display(&video, &mut builder, display_name, display_origin);
             if window_mode == WindowMode::Windowed
                 && let Some(place) = &placement
                 && let Ok(area) = video.display_usable_bounds(display_index.unwrap_or(0))
@@ -2047,7 +2078,12 @@ impl Output {
                 builder = video.window(layout.title, layout.width, layout.height);
                 builder.resizable();
                 if driver == "wayland" {
-                    position_window_on_display(&video, &mut builder, display_name);
+                    position_window_on_display(
+                        &video,
+                        &mut builder,
+                        display_name,
+                        display_origin,
+                    );
                 } else {
                     builder.position(area.x() + layout.x as i32, area.y() + layout.y as i32);
                 }

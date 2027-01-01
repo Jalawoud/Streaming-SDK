@@ -31,6 +31,7 @@ fn fixture() -> Result<(Output, std::io::BufReader<std::fs::File>)> {
         WindowMode::Windowed,
         None,
         None,
+        None,
         wayland_pacing::Request {
             profile: Profile::H264,
             presentation: None,
