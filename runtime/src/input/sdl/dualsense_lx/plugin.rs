@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 pub const ID: &str = "core.dualsense-guard";
 pub const NAME: &str = "DualSense Stick Guard";
-pub const VERSION: &str = "1.2.1";
+pub const VERSION: &str = "1.2.2";
 pub const DEFAULT_SPEED: u32 = 34;
 pub const MIN_SPEED: u32 = 28;
 pub const MAX_SPEED: u32 = 50;
@@ -80,6 +80,10 @@ const ARM_WINDOW: u32 = 12 * MS;
 // oscillating case stayed across center for ~380 ms. Neither timer can
 // be extended by a held sample, including repeated full-scale values.
 const SINGLE_LIMIT: u32 = 40 * MS;
+// Multi-step failures in the Bluetooth sweep held left for 160–185 ms.
+// Keep the shorter deadline for uncorroborated single jumps.
+const IRREGULAR_LIMIT: u32 = 220 * MS;
+const FOLLOWUP_WINDOW: u32 = 180 * MS;
 const BURST_LIMIT: u32 = 450 * MS;
 // A single bounce still has the original deadline. Two or more large,
 // rapid rightward rebounds can sustain a longer train, bounded from
@@ -96,6 +100,7 @@ struct Point {
 struct Burst {
     start: u32,
     unsettled: u32,
+    irregular: bool,
     bounced: bool,
     strong_returns: u8,
     last_return: u32,
@@ -109,6 +114,8 @@ impl Burst {
         }
         let limit = if self.bounced {
             BURST_LIMIT
+        } else if self.irregular {
+            IRREGULAR_LIMIT
         } else {
             SINGLE_LIMIT
         };
@@ -121,6 +128,7 @@ struct Detector {
     held: Option<Point>,
     last_right: Option<u32>,
     rebound: Option<u32>,
+    fault: Option<Point>,
     burst: Option<Burst>,
     // Motion state may settle before the viewer consumes a pending SDL
     // pair. Retain classifications independently of the active burst.
@@ -135,6 +143,7 @@ impl Detector {
             held: None,
             last_right: None,
             rebound: None,
+            fault: None,
             burst: None,
             history: VecDeque::with_capacity(MOTION_POINTS),
             reports: VecDeque::with_capacity(REPORTS),
@@ -151,6 +160,7 @@ impl Detector {
         self.history.clear();
         self.last_right = None;
         self.rebound = None;
+        self.fault = None;
         self.burst = None;
     }
 
@@ -290,6 +300,7 @@ impl Detector {
         self.burst = Some(Burst {
             start: time,
             unsettled: time,
+            irregular: false,
             bounced: false,
             strong_returns: 0,
             last_return: time,
@@ -335,8 +346,102 @@ impl Detector {
         false
     }
 
+    // A damaged track can cross center in several steps. Require a recent
+    // right edge, stable vertical position and a disrupted descent (a rebound,
+    // an abrupt speed change, or a step faster than a clean crossing). Never
+    // decide from elapsed time or horizontal distance alone.
+    fn irregular_drop(&self, mut p: Point) -> bool {
+        if p.x >= 128 {
+            return false;
+        }
+        let end = p;
+        let mut peak = 0;
+        let mut later: Option<u32> = None;
+        let mut steps = 0;
+        let mut jagged = false;
+        for (i, &prev) in self.history.iter().rev().enumerate() {
+            let dt = p.time.wrapping_sub(prev.time);
+            if dt == 0
+                || dt > 4 * MS
+                || end.time.wrapping_sub(prev.time) > 30 * MS
+                || prev.y.abs_diff(end.y) > 10
+            {
+                break;
+            }
+            let dx = prev.x.saturating_sub(p.x);
+            let rate = u32::from(dx) * MS / dt;
+            steps += usize::from(dx >= 12);
+            if p.x.saturating_sub(prev.x) >= 12
+                || (p.x >= 96
+                    && prev.x < EDGE
+                    && later.is_some_and(|v| rate.abs_diff(v) >= 16 && rate.max(v) >= 36))
+            {
+                jagged = true;
+            }
+            peak = peak.max(rate);
+            if prev.x >= EDGE {
+                if i == 0 {
+                    return false;
+                }
+                let mut high = prev.x;
+                let noisy_edge = self
+                    .history
+                    .iter()
+                    .rev()
+                    .skip(i + 1)
+                    .take_while(|v| v.x >= 180 && prev.time.wrapping_sub(v.time) <= 14 * MS)
+                    .any(|v| {
+                        high = high.max(v.x);
+                        high - v.x >= 9
+                    });
+                return steps >= 2
+                    && prev.x - end.x >= 96
+                    && peak >= self.speed
+                    && (jagged || peak >= 51 || noisy_edge);
+            }
+            later = Some(rate);
+            p = prev;
+        }
+        false
+    }
+
+    // After a verified edge fault, a partial rebound may stop near center.
+    // A new rapid dip can then occur without crossing the right edge again.
+    // Only a fresh edge fault renews the eligibility window, never a dip.
+    fn followup_drop(&self, end: Point) -> bool {
+        let Some(anchor) = self.fault else {
+            return false;
+        };
+        if self.last_right.is_some() || end.x >= 112 || end.y.abs_diff(anchor.y) > 16 {
+            return false;
+        }
+        let mut p = end;
+        let mut fast = false;
+        for &prev in self.history.iter().rev() {
+            let dt = p.time.wrapping_sub(prev.time);
+            if dt == 0
+                || dt > 2 * MS
+                || end.time.wrapping_sub(prev.time) > 7 * MS
+                || prev.y.abs_diff(end.y) > 6
+                || prev.x < p.x
+            {
+                break;
+            }
+            let dx = prev.x - p.x;
+            fast |= dx >= 20 && u32::from(dx) * 3 * MS >= 2 * self.speed * dt;
+            if fast && prev.x >= 100 && prev.x - end.x >= 40 {
+                return true;
+            }
+            p = prev;
+        }
+        false
+    }
+
     fn push(&mut self, p: Point) {
         let age = |then| p.time.wrapping_sub(then);
+        if self.fault.is_some_and(|v| age(v.time) > FOLLOWUP_WINDOW) {
+            self.fault = None;
+        }
         if self.rebound.is_some_and(|t| age(t) > 220 * MS) {
             self.rebound = None;
         }
@@ -368,6 +473,7 @@ impl Detector {
                                     b.strong_returns = b.strong_returns.saturating_add(1);
                                     b.last_return = p.time;
                                     self.rebound = Some(p.time);
+                                    self.fault = Some(p);
                                 }
                             }
                         }
@@ -379,12 +485,24 @@ impl Detector {
             if self.burst.is_none() && self.oscillation(p) {
                 self.start_burst(p.time);
             }
-            if self.burst.is_some() && self.crossed_center(p) {
+            if self.irregular_drop(p) {
+                if self.burst.is_none() {
+                    self.start_burst(p.time);
+                }
+                if let Some(b) = &mut self.burst {
+                    b.irregular = true;
+                }
+            } else if self.burst.is_some() && self.crossed_center(p) {
                 self.burst = None;
+            }
+            if self.burst.is_some() && p.x < 128 && self.last_right.is_some() {
+                self.fault = Some(p);
+            } else if self.burst.is_none() && self.followup_drop(p) {
+                self.start_burst(p.time);
             }
             if let Some(b) = &mut self.burst {
                 // End promptly at a quiet center or back on the right.
-                // Only repeated opposite spikes justify a longer veto.
+                // Neither held reports nor repeated classifications reset the deadline.
                 if dx > 14 || (p.x < EDGE && p.x.abs_diff(128) > 16) {
                     b.unsettled = p.time;
                 }
@@ -470,6 +588,48 @@ mod tests {
         assert_eq!(d.correct(axis(26), axis(90)), axis(26));
         assert_eq!(d.correct(axis(27), axis(82)), axis(27));
         assert_eq!(d.correct(i16::MAX, axis(82)), i16::MAX);
+    }
+
+    #[test]
+    fn irregular_bluetooth_descent_outlasts_a_single_spike_but_expires() {
+        // The paired stick sweeps right, then falls through center in steps.
+        let mut d = Detector::new(28);
+        let start = u32::MAX - 60 * MS;
+        let at = |ms: u32| start.wrapping_add(ms * MS);
+        for (i, x) in [249, 250, 232, 232, 186, 147, 106, 24, 5, 0]
+            .into_iter()
+            .enumerate()
+        {
+            let out = feed(&mut d, at(i as u32), x, 91);
+            if x <= 24 {
+                assert_eq!(out, 0);
+            }
+        }
+        for i in 10..=195 {
+            assert_eq!(feed(&mut d, at(i), 0, 91), 0);
+        }
+        // Continued reports cannot make a held direction disappear forever.
+        for i in 196..240 {
+            feed(&mut d, at(i), 0, 91);
+        }
+        assert_eq!(feed(&mut d, at(240), 0, 91), i16::MIN);
+    }
+
+    #[test]
+    fn partial_dip_needs_a_recent_fault_on_the_same_vertical_track() {
+        for (age, y, expected) in [(60, 123, 0), (60, 170, axis(53)), (230, 123, axis(53))] {
+            let mut d = Detector::new(28);
+            for (i, x) in [255, 0, 255].into_iter().enumerate() {
+                feed(&mut d, i as u32 * MS, x, 123);
+            }
+            for i in 3..age {
+                feed(&mut d, i * MS, 128, 123);
+            }
+            for (i, x) in [109, 108, 106, 86, 65].into_iter().enumerate() {
+                feed(&mut d, (age + i as u32) * MS, x, y);
+            }
+            assert_eq!(feed(&mut d, (age + 5) * MS, 53, y), expected);
+        }
     }
 
     #[test]
@@ -714,7 +874,11 @@ mod tests {
                 for t in (0..=duration + step * 3).step_by(step as usize) {
                     let f = (t as f64 / duration as f64).min(1.0);
                     let x = (255.0 * (1.0 - f * f * (3.0 - 2.0 * f))).round() as u8;
-                    assert_eq!(feed(&mut d, t * 3, x, 117), axis(x));
+                    assert_eq!(
+                        feed(&mut d, t * 3, x, 117),
+                        axis(x),
+                        "step={step} duration={duration} t={t}"
+                    );
                 }
             }
         }
