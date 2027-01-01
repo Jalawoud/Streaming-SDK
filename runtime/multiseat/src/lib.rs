@@ -14,7 +14,7 @@ const MANAGED_STATUS: &str = "seat-v1/isolated/serverinfo";
 
 pub const MODULE: Module = Module {
     id: "core.multiseat",
-    name: "Multiseat",
+    name: "Multiseat (Multiuser)",
     contract: "multiseat/1",
     version: env!("CARGO_PKG_VERSION"),
     fields: Some(Multiseat::settings),

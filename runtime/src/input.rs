@@ -1199,6 +1199,15 @@ mod session_pads {
             Ok((sample, Some("XInput")))
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::plugins::builtin!(
+        sdl::Pads,
+        "sdl-gamepad",
+        "SDL mapped gamepads · DualSense Guard",
+        "controller-source/1",
+        sdl::dualsense_lx::settings
+    );
+    #[cfg(not(target_os = "linux"))]
     crate::plugins::builtin!(
         sdl::Pads,
         "sdl-gamepad",

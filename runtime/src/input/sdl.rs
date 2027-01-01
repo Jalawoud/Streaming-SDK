@@ -34,9 +34,13 @@ unsafe extern "C" {
 #[cfg(target_os = "linux")]
 mod deck_poll;
 #[cfg(target_os = "linux")]
+pub(super) mod dualsense_lx;
+#[cfg(target_os = "linux")]
 mod linux_touch;
 
 struct Controller {
+    #[cfg(target_os = "linux")]
+    guard: dualsense_lx::Guard,
     #[cfg(target_os = "linux")]
     pointer: linux_touch::Pointer,
     #[cfg(target_os = "linux")]
@@ -173,6 +177,8 @@ struct Mapping {
     primary: usize,
     invert: u8,
     #[cfg(target_os = "linux")]
+    guard: bool,
+    #[cfg(target_os = "linux")]
     capture_pointer: bool,
     buttons: [u32; BUTTONS.len()],
     triggers: Vec<u16>,
@@ -182,7 +188,11 @@ impl Mapping {
     const LENGTH: usize = 5 + BUTTONS.len() + 255 * 2;
 
     fn request(classes: Vec<u8>) -> crate::control::Result<Self> {
-        Self::request_with(classes, |request, size| {
+        #[cfg(target_os = "linux")]
+        let guard = classes.contains(&3) && dualsense_lx::requested();
+        #[cfg(not(target_os = "linux"))]
+        let guard = false;
+        Self::request_with(classes, guard, |request, size| {
             // A refused version closes an isolated channel. Open a fresh
             // one for a legacy worker, never switch to native execution.
             crate::plugins::sdk_worker::Builtin::new(Pads::MODULE.id)?.request(request, size)
@@ -191,6 +201,7 @@ impl Mapping {
 
     fn request_with(
         classes: Vec<u8>,
+        guard: bool,
         mut send: impl FnMut(&[u8], usize) -> crate::control::Result<Vec<u8>>,
     ) -> crate::control::Result<Self> {
         let mut ask = |version: &[u8], size| {
@@ -198,6 +209,21 @@ impl Mapping {
             request.extend_from_slice(&classes);
             send(&request, size)
         };
+        #[cfg(target_os = "linux")]
+        if guard && let Ok(response) = ask(b"sdl-gamepad/3", Self::LENGTH + 2) {
+            let (&flag, mapping) = response.split_last().ok_or("empty SDL mapping")?;
+            let mut map = Self::decode(classes, mapping).ok_or("invalid SDL mapping")?;
+            if mapping.len() != Self::LENGTH + 1
+                || flag > 1
+                || (flag == 1 && map.classes[map.primary] != 3)
+            {
+                return Err("invalid SDL guard policy".into());
+            }
+            map.guard = flag == 1;
+            return Ok(map);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = guard;
         #[cfg(target_os = "linux")]
         let response = ask(b"sdl-gamepad/2", Self::LENGTH + 1)
             .or_else(|_| ask(b"sdl-gamepad/1", Self::LENGTH))?;
@@ -261,6 +287,8 @@ impl Mapping {
             classes,
             primary,
             invert,
+            #[cfg(target_os = "linux")]
+            guard: false,
             #[cfg(target_os = "linux")]
             capture_pointer,
             buttons,
@@ -346,7 +374,7 @@ impl Controller {
         battery(unsafe { sys::SDL_JoystickCurrentPowerLevel(stick) })
     }
 
-    fn raw_sample(&self) -> SdlGamepad {
+    fn raw_sample(&mut self) -> SdlGamepad {
         let handle = self.handle.as_ptr();
         let mut sample = SdlGamepad::default();
         // SAFETY: the handle remains open and SDL's joystick lock keeps the sample coherent.
@@ -362,6 +390,10 @@ impl Controller {
             axis(Axis::SDL_CONTROLLER_AXIS_TRIGGERLEFT),
             axis(Axis::SDL_CONTROLLER_AXIS_TRIGGERRIGHT),
         ];
+        #[cfg(target_os = "linux")]
+        {
+            sample.axes[0] = self.guard.filter(sample.axes[0], sample.axes[1]);
+        }
         sample
     }
     #[cfg(target_os = "linux")]
@@ -534,13 +566,14 @@ impl Pads {
         &mut self,
         focused: bool,
     ) -> crate::control::Result<(Sample, Option<&'static str>)> {
-        let result = self.read();
+        let result = self.read_active(|_| true, focused);
         #[cfg(target_os = "linux")]
         {
             // Do not acquire from a cached frame: the Deck update thread may
             // be holding SDL's lock. Releasing on focus loss needs no SDL call.
             if !focused || result.is_err() {
                 self.update_pointer(None);
+                self.release_guards();
             } else if !self.updating() {
                 let surface = result.as_ref().ok().and_then(|(s, _)| s.touchpad.as_ref());
                 self.update_pointer(self.selected.filter(|_| surface.is_some()));
@@ -629,6 +662,8 @@ impl Pads {
                     id,
                     handle,
                     #[cfg(target_os = "linux")]
+                    guard: Default::default(),
+                    #[cfg(target_os = "linux")]
                     pointer: Default::default(),
                     #[cfg(target_os = "linux")]
                     raw_touch: None,
@@ -648,6 +683,21 @@ impl Pads {
     fn read_matching(
         &mut self,
         matches: impl Fn(sys::SDL_JoystickID) -> bool,
+    ) -> crate::control::Result<(Sample, Option<&'static str>)> {
+        self.read_active(matches, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn release_guards(&mut self) {
+        for pad in &mut self.controllers {
+            pad.guard = Default::default();
+        }
+    }
+
+    fn read_active(
+        &mut self,
+        matches: impl Fn(sys::SDL_JoystickID) -> bool,
+        _focused: bool,
     ) -> crate::control::Result<(Sample, Option<&'static str>)> {
         // SAFETY: the subsystem is live; update cached state and discover
         // hotplug explicitly. Lock device indexes across enumeration and open.
@@ -695,6 +745,9 @@ impl Pads {
         if let Some(map) = &self.mapping {
             for (index, pad) in self.controllers.iter_mut().enumerate() {
                 let (family, label) = identity(pad.model);
+                #[cfg(target_os = "linux")]
+                pad.guard
+                    .update(_focused && index == map.primary && map.guard, pad.handle);
                 let raw = pad.raw_sample();
                 let state = map.apply(raw);
                 sample.add(state, family, index == map.primary);
@@ -860,9 +913,33 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn guard_requires_opt_in_and_a_matching_provider_claim() {
+        let negotiate = |class, opt_in, flag: Option<u8>| {
+            Mapping::request_with(vec![class], opt_in, |request, size| {
+                if request.starts_with(b"sdl-gamepad/3") && flag.is_none() {
+                    return Err("legacy provider".into());
+                }
+                let mut reply = crate::plugins::sdk_worker::Builtin::new("core.sdl-gamepad")?
+                    .request(request, size)?;
+                if request.starts_with(b"sdl-gamepad/3") {
+                    reply[Mapping::LENGTH + 1] = flag.unwrap();
+                }
+                Ok(reply)
+            })
+        };
+        assert!(!negotiate(3, false, Some(1)).unwrap().guard);
+        assert!(!negotiate(3, true, None).unwrap().guard);
+        assert!(!negotiate(3, true, Some(0)).unwrap().guard);
+        assert!(negotiate(3, true, Some(1)).unwrap().guard);
+        assert!(negotiate(3, true, Some(2)).is_err());
+        assert!(negotiate(0, true, Some(1)).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn legacy_worker_and_declined_claim_never_suppress_a_pointer() {
         let mut requests = Vec::new();
-        let map = Mapping::request_with(vec![0, 3], |request, size| {
+        let map = Mapping::request_with(vec![0, 3], false, |request, size| {
             requests.push((request.to_vec(), size));
             if request.starts_with(b"sdl-gamepad/2") {
                 return Err("unsupported version".into());
@@ -879,7 +956,7 @@ mod tests {
         );
         assert_eq!(map.primary, 1);
         assert!(!map.capture_pointer);
-        let declined = Mapping::request_with(vec![3], |request, size| {
+        let declined = Mapping::request_with(vec![3], false, |request, size| {
             let mut reply = crate::plugins::sdk_worker::Builtin::new("core.sdl-gamepad")?
                 .request(request, size)?;
             reply[Mapping::LENGTH] = 0;
