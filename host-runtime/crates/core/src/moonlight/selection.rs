@@ -98,15 +98,23 @@ impl Sessions {
                     resume_profile,
                 )?
                 .filter(|t| !wire_resume || !profile.active || t.id != 0);
-            if pairing.greeter_client.is_some()
-                && (exclusive
-                    || wire_resume
-                    || self.parallel
-                    || !target
-                        .as_ref()
-                        .is_some_and(|t| t.id == 1 && t.special.is_none() && t.control.is_none()))
-            {
-                return Err(Failure::Forbidden("Only the sign-in desktop is available"));
+            if pairing.greeter_client.is_some() {
+                // No control tiles, viewers or replacement launches on the greeter.
+                // Resume can omit appid, but must have a paused selection.
+                let ordinary = target.as_ref().map_or(wire_resume, |t| {
+                    t.special.is_none()
+                        && t.control.is_none()
+                        && (t.id == 1
+                            || (t.id > 1 && pairing.deferred_library() && grants.catalog()))
+                });
+                if exclusive || self.parallel || !ordinary || !grants.allows(access::LAUNCH) {
+                    return Err(Failure::Forbidden("Unavailable on the sign-in display"));
+                }
+                if wire_resume != paused.is_some() {
+                    return Err(Failure::StreamTargetUnavailable(
+                        "The sign-in session does not match this operation",
+                    ));
+                }
             }
             if target
                 .as_ref()
@@ -162,6 +170,13 @@ impl Sessions {
             return Err(Failure::StreamTargetUnavailable(
                 "The selected application changed during launch",
             ));
+        }
+        if pairing.greeter_client.is_some()
+            && managed
+                .as_ref()
+                .is_some_and(|app| !app.sign_in_eligible(pairing))
+        {
+            return Err(Failure::Forbidden("This entry cannot launch after sign-in"));
         }
         let monitor_profile = managed
             .as_ref()

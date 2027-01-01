@@ -654,7 +654,10 @@ impl PairingHandler {
             let allowed = match &source {
                 streaming_host_sdk::client::Source::Get(path) if path == "/serverinfo" => true,
                 streaming_host_sdk::client::Source::Get(path)
-                    if matches!(path.as_str(), "/launch" | "/applist" | "/cancel") =>
+                    if matches!(
+                        path.as_str(),
+                        "/launch" | "/resume" | "/applist" | "/cancel"
+                    ) || (path == "/appasset" && self.pairing.deferred_library()) =>
                 {
                     wire.leaf().is_ok_and(|leaf| {
                         pin.permits(leaf) && self.pairing.host.trusted(leaf).unwrap_or(false)

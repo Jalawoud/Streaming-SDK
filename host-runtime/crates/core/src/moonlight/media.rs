@@ -37,6 +37,8 @@ use streaming_host_services::{
 
 mod audio;
 mod console;
+#[cfg(target_os = "linux")]
+mod deferred;
 mod feedback;
 mod remote_input;
 mod trace;
@@ -1186,6 +1188,8 @@ fn qualify_capture_encoder(
 /// The encoder must accept its session binding before PLAY can commit.
 /// No media is submitted on this binding until the response has been written.
 pub(super) struct Ready {
+    #[cfg(target_os = "linux")]
+    deferred: deferred::Launch,
     pub prepared: Prepared,
     settlement: streaming_host_services::SharedSession,
     termination: mpsc::Receiver<streaming_host_services::Enforcement>,
@@ -1228,6 +1232,8 @@ impl Prepared {
             );
         })?;
         Ok(Ready {
+            #[cfg(target_os = "linux")]
+            deferred: Default::default(),
             prepared: self,
             settlement,
             termination,
@@ -1267,6 +1273,8 @@ fn stream(
 ) -> Result<(), Error> {
     let started = Instant::now();
     let Ready {
+        #[cfg(target_os = "linux")]
+        mut deferred,
         prepared,
         settlement,
         termination,
@@ -1537,6 +1545,12 @@ fn stream(
                     continue;
                 }
                 Some(ControlExit::Closed) | None => {}
+            }
+            #[cfg(target_os = "linux")]
+            if transition.owner_visible()
+                && let Some(display) = &desktop
+            {
+                deferred.poll(ctx, &claim, display, &mut application);
             }
             keyframe_pending |= actions.keyframe && config.pyrowave.is_none();
             if actions.controller_filtered && !warned_controller_disabled {

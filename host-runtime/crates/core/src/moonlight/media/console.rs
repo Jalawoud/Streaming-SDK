@@ -18,6 +18,11 @@ impl Transition {
         self.suspended.is_some()
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn owner_visible(&self) -> bool {
+        self.ready && self.visible
+    }
+
     pub(super) fn input_enabled(&self) -> bool {
         !self.suspended() || self.visible
     }
@@ -116,9 +121,13 @@ mod tests {
         state.submitted(200);
         assert!(!state.accept(101, true));
         assert!(!state.accept(201, false));
+        #[cfg(target_os = "linux")]
+        assert!(!state.owner_visible());
         assert!(!state.input_enabled());
         assert!(state.accept(203, true));
         assert!(state.input_enabled());
+        #[cfg(target_os = "linux")]
+        assert!(state.owner_visible());
         assert!(state.accept(204, false));
     }
 }

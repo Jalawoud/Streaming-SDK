@@ -474,6 +474,13 @@ impl Pairing {
         self
     }
 
+    // Only supervised Plasma Login has a verified user desktop generation
+    // and an application provider that can launch into that generation.
+    #[cfg(moonlight_host)]
+    pub(crate) fn deferred_library(&self) -> bool {
+        cfg!(target_os = "linux") && self.greeter_client.is_some() && self.handoff.is_some()
+    }
+
     /// Open encoders with a fresh snapshot of the settings edited in the console.
     pub fn encoder(&self) -> &crate::encoder::EncoderModule {
         &self.encoder

@@ -566,13 +566,30 @@ impl Sessions {
             ));
         }
         if let Some(allowed) = pairing.greeter_client {
-            return if allowed.permits(certificate) {
-                Ok(library::xml(&[], false))
-            } else {
-                Err(Failure::Forbidden(
+            if !allowed.permits(certificate) {
+                return Err(Failure::Forbidden(
                     "This device has no sign-in display grant",
-                ))
-            };
+                ));
+            }
+            let grants = profile.policy.grants();
+            let mut apps = Vec::new();
+            if pairing.deferred_library() && grants.view() && grants.allows(access::LAUNCH) {
+                match library::catalog(pairing) {
+                    Ok(saved) => apps = saved,
+                    Err(_) => {
+                        let _ = self.logger.log_warning(
+                            "Sign-in Library unavailable",
+                            "The saved catalog could not be read",
+                            "Desktop remains available",
+                        );
+                    }
+                }
+                apps.retain(|app| app.sign_in_eligible(pairing));
+                if profile.catalog.saved_order {
+                    apps.sort_by_key(|app| app.order);
+                }
+            }
+            return Ok(library::xml(&apps, false));
         }
         // A 10-bit encoder alone does not prove that this display can
         // present HDR. Unknown connector capabilities leave the claim off.
@@ -710,6 +727,22 @@ impl Sessions {
         target: &compatibility::Target,
         profile: &client::Profile,
     ) -> Result<Option<crate::artwork::Cover>, Failure> {
+        if pairing.greeter_client.is_some() {
+            let grants = profile.policy.grants();
+            if !grants.view()
+                || !grants.allows(access::LAUNCH)
+                || target.control.is_some()
+                || target.special.is_some()
+            {
+                return Ok(None);
+            }
+            return match library::find_app(pairing, target.id)? {
+                Some(app) if app.sign_in_eligible(pairing) => {
+                    Ok(crate::artwork::resolve(pairing, &app.cover)?)
+                }
+                _ => Ok(None),
+            };
+        }
         if target.control == Some(protocol::SessionAction::RunningGame) {
             if let Some(app) = library::find_app(pairing, target.id)?
                 && let Some(cover) = crate::artwork::resolve(pairing, &app.cover)?
@@ -972,7 +1005,12 @@ impl Sessions {
         } = selected;
         use selection::Role;
         if pairing.greeter_client.is_some()
-            && (role != Role::Launch || app.is_some() || source.is_some())
+            && (!matches!(
+                (wire_resume, role),
+                (false, Role::Launch) | (true, Role::Resume)
+            ) || app.as_ref().is_some_and(|app| {
+                !grants.catalog() || !app.sign_in_eligible(pairing) || app.sign_in_record.is_none()
+            }) || source.is_some())
         {
             return Err(Failure::Forbidden("Only the sign-in desktop is available"));
         }
@@ -1138,6 +1176,13 @@ impl Sessions {
             plan,
             (hdr_requested, stream_settings.local_audio),
         );
+        if pairing.greeter_client.is_some() {
+            // An app selection is only an intent until the verified desktop
+            // takes over. Disconnect/reconnect must not execute state hooks.
+            session.client_commands = false;
+            session.terminate_on_pause = false;
+            session.state_commands.clear();
+        }
         let profile = &session.client.profile;
         stream_settings.controller = !profile.view_only()
             && client::policy::gamepad_enabled(
@@ -1765,7 +1810,11 @@ impl Sessions {
             return Ok(claim.preparation_ended(deadline));
         }
         #[cfg(target_os = "linux")]
-        let ready_session = ready_session.with_foreground(config, app.as_ref(), &self.logger);
+        let ready_session = if pairing.greeter_client.is_some() {
+            ready_session.defer_until_sign_in(pairing, app.as_ref())
+        } else {
+            ready_session.with_foreground(config, app.as_ref(), &self.logger)
+        };
         // Reserve media execution before starting any application commands.
         // Only the worker creation is repeatable, never an application launch.
         let deadline = expires.min(started + PLAY_RESPONSE_BUDGET);
@@ -1844,7 +1893,9 @@ impl Sessions {
             });
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let desktop_limiter = false;
-        let running = if !resuming
+        // The greeter never starts an application or any preparation commands.
+        let running = if pairing.greeter_client.is_none()
+            && !resuming
             && !extension
                 .as_ref()
                 .is_some_and(|s| s.input_only || s.remote.is_some())

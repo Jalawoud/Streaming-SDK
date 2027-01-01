@@ -22,11 +22,21 @@ and sign-in options. Service registration belongs to the distributor.
 * A display manager that has authorized a capture and input session can
   run `serve DATABASE --greeter-client paired` there. Normal device trust,
   revocation and Desktop permissions apply. To restrict access to one device,
-  replace `paired` with its leaf certificate SHA-256 in hexadecimal. Only
-  discovery, Desktop listing, launch and cancellation are available. New
-  pairing, management and extension routes stay disabled. The flag grants
-  no OS desktop access. Windows and Plasma support supervised handoff of
-  an active stream. LightDM clients reconnect after login.
+  replace `paired` with its leaf certificate SHA-256 in hexadecimal. Clients
+  can open, disconnect, resume or quit the sign-in Desktop. New pairing,
+  management and extension routes stay disabled. This flag grants no OS
+  desktop access. Windows and Plasma support supervised handoff of an active
+  stream. LightDM clients reconnect after login.
+* With supervised Plasma Login handoff, devices with library, view and launch
+  access also see saved applications and their covers. Selecting a game opens
+  the login screen and keeps that selection through a pre-login disconnect
+  and resume. Quit cancels it. No app, preparation or state command runs on
+  the greeter. Keep the stream connected while signing in. After the first
+  frame of the approved owner desktop, the host rechecks the device and saved
+  entry and starts the app once through the Linux provider. Changes to the
+  saved entry or loss of authorization cancel the launch. There is no
+  persistent queue. An idle sign-in session cannot start an app on a later
+  login. Remote controls, monitor profiles and presets stay off this list.
 
 Run `bash tests/service.sh HOST STATE_BROKER` from host-runtime on Linux to
 exercise service-enabled binaries in a private namespace. The test does not

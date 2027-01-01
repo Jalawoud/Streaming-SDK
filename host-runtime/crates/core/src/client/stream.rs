@@ -752,7 +752,7 @@ impl routes::Connection for Session {
     }
 }
 
-fn current_cert(pairing: &Pairing, id: &str) -> ProviderResult<Vec<u8>> {
+pub(crate) fn current_cert(pairing: &Pairing, id: &str) -> ProviderResult<Vec<u8>> {
     let cert = pairing
         .host
         .records

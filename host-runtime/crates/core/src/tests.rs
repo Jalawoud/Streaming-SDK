@@ -3345,10 +3345,10 @@ fn greeter_only_admits_the_enrolled_desktop_and_observes_revocation() {
     };
     let launch =
         "/launch?appid=1&mode=1280x720x60&rikey=81818181818181818181818181818181&rikeyid=-7";
-    for route in ["/applist", launch, "/cancel"] {
+    for route in ["/applist", launch, "/resume", "/cancel"] {
         assert!(request(&other, route).contains("status_code=\"403\""));
     }
-    for route in ["/pair", "/unpair", "/resume", "/actions/clipboard"] {
+    for route in ["/pair", "/unpair", "/actions/clipboard"] {
         assert!(request(&enrolled, route).contains("status_code=\"403\""));
     }
     let list = request(&enrolled, "/applist");
@@ -3387,7 +3387,7 @@ fn greeter_accepts_all_paired_desktops_but_never_pairs_or_admits_revoked_clients
             .trust(&device.cert, Some("paired"))
             .unwrap();
         assert_eq!(field(&request(device, "/applist"), "AppTitle"), "Desktop");
-        for route in ["/pair", "/unpair", "/resume", "/actions/clipboard"] {
+        for route in ["/pair", "/unpair", "/actions/clipboard"] {
             assert!(request(device, route).contains("status_code=\"403\""));
         }
     }
