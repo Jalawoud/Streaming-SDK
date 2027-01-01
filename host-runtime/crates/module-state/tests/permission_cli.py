@@ -63,7 +63,7 @@ def exercise(directory, broker, worker):
     # Publishing is exclusive. A failed publication must neither replace a
     # signed package nor leave a partial image behind.
     cli("package-worker", worker, "./counter", ok=False)
-    assert not list(directory.glob(".vibeshine-package-*"))
+    assert not list(directory.glob(".streaming-package-*"))
     (directory / "manifest").write_text('{"version":3,"version":3,"drivers":[]}')
     cli("package-worker", worker, "manifest", "./bad", ok=False)
     assert not (directory / "bad").exists()

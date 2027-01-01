@@ -130,7 +130,7 @@ impl PcmFilter {
         let Some(source) = Source::for_play(subject, session, false, 0) else {
             return;
         };
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
         // A partial scan can hide an exclusive writer or a ninth stage.
         // Do not publish a prefix after the shared preparation budget expires.
         let refuse = if Instant::now() >= deadline {

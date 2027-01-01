@@ -2,7 +2,7 @@
 //! The innermost hook checks each translated event again at the device boundary.
 //! A view-only session has no operating system keyboard or mouse to release.
 use super::access::{CONTROLLER, Grants};
-const MODULE_ID: &str = "vibeshine-core.access";
+const MODULE_ID: &str = "host.input.access";
 use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,

@@ -146,7 +146,7 @@ def _container_overlay(changes, inherited, host_root=Path("/run/host"), temporar
         manifests.append((source.name, document))
     if not manifests:
         return changes
-    directory = Path(tempfile.mkdtemp(prefix="vibeshine-mangohud-", dir=temporary_parent))
+    directory = Path(tempfile.mkdtemp(prefix="streaming-mangohud-", dir=temporary_parent))
     try:
         layers = directory / "implicit_layer.d"
         layers.mkdir(mode=0o700)

@@ -608,7 +608,7 @@ fn display_devices() -> Value {
     let outputs = match streaming_host_display_engine::windows::active_outputs() {
         Ok(outputs) => outputs,
         Err(error) => {
-            let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.display");
+            let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::DISPLAY);
             let _ = logger.log_warning(
                 "Windows display inventory is unavailable",
                 &error.to_string(),
@@ -636,7 +636,7 @@ fn display_devices() -> Value {
     let outputs = match streaming_host_display_engine::macos::active_outputs() {
         Ok(outputs) => outputs,
         Err(error) => {
-            let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.display");
+            let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::DISPLAY);
             let _ = logger.log_warning(
                 "macOS display inventory is unavailable",
                 &error.to_string(),

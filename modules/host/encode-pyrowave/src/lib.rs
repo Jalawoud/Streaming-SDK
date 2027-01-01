@@ -1,4 +1,4 @@
-//! PyroWave codec provider for Vibeshine. The loader path comes from trusted
+//! PyroWave codec provider for streaming hosts. The loader path comes from trusted
 //! startup configuration or the installed bundle. A probe verifies coded output before admission.
 
 use std::path::PathBuf;

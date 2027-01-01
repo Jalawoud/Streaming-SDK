@@ -173,7 +173,7 @@ impl Default for Adapter {
             addons: Vec::new(),
             services: Vec::new(),
             hooks: Default::default(),
-            logger: streaming_host_module_state::diagnostic_logger("vibeshine-core.clients"),
+            logger: streaming_host_module_state::diagnostic_logger(crate::log_owner::CLIENTS),
             otp: Mutex::default(),
             #[cfg(moonlight_host)]
             actions: Default::default(),

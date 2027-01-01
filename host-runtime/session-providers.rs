@@ -32,7 +32,7 @@ pub(super) fn configure(pairing: Pairing, _host: &NetworkHost) -> Result<(Pairin
         let pairing = install(pairing, controller, feature, || {
             streaming_host_module_state::protected::builtin_store(plugin::MODULE_ID)
         })?;
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-host");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SERVICE);
         for (resource, owner) in pairing.windows_provider_owners() {
             let _ = logger.info(format!(
                 "Linked desktop provider: {} = {owner}",

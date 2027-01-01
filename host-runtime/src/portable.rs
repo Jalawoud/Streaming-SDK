@@ -218,7 +218,7 @@ pub(super) fn attach(
     for (index, path) in libraries.sessions.into_iter().enumerate() {
         // Use registration order for diagnostics, never plugin-provided
         // identities or local deployment paths.
-        let owner = format!("vibeshine-host.session.{}", index + 1);
+        let owner = format!("host.session.portable.{}", index + 1);
         let logger = streaming_host_module_state::diagnostic_logger(&owner);
         pairing = pairing.with_session_hook_factory(&logger, move |context| {
             installed(&path)
@@ -239,7 +239,7 @@ pub(super) fn attach(
         });
     }
     for (index, (path, sources)) in libraries.media.into_iter().enumerate() {
-        let owner = format!("vibeshine-host.media.{}", index + 1);
+        let owner = format!("host.media.portable.{}", index + 1);
         let logger = streaming_host_module_state::diagnostic_logger(&owner);
         if let Err(reason) = check_installation(&path) {
             let _ = logger.log_warning(

@@ -86,7 +86,7 @@ fn bind(
     let controller = backend.clone();
     let logger = context.logger().clone();
     let retiring = context.cancellation();
-    input.push_named("vibeshine-core.gamepad", move |event, next, decision| {
+    input.push_named("host.input.controller", move |event, next, decision| {
         let Some(slot) = event.controller_slot() else {
             return next.call(event);
         };
@@ -108,7 +108,7 @@ fn bind(
         }
         Ok(())
     });
-    feedback.push_named("vibeshine-core.gamepad", move |(), next, decision| {
+    feedback.push_named("host.input.controller", move |(), next, decision| {
         let pads = match &backend {
             Backend::Retained(route) => return Ok(route.feedback(decision)),
             Backend::Session(pads) => pads,

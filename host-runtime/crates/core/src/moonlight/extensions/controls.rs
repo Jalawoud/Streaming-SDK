@@ -22,7 +22,7 @@ impl Bindings {
             return;
         };
         input.push_named(
-            "vibeshine.gamepad-filter",
+            "host.input.gamepad-filter",
             move |mut event, next, decision| {
                 if let Some(slot) = event.controller_slot().filter(|&s| s < 16)
                     && client.upgrade().is_some_and(|c| {
@@ -75,7 +75,7 @@ impl Bindings {
             let mut previous = None;
             let combine =
                 |a: u16, b: u16| ((u32::from(a) * u32::from(b) + 50) / 100).clamp(1, 200) as u16;
-            input.push_named("vibeshine.input-plan", move |mut event, next, _| {
+            input.push_named("host.input.plan", move |mut event, next, _| {
                 if let InputEvent::PointerMove { dx, dy } = &mut event
                     && let Some(percent) = pointer
                         .live()
@@ -116,7 +116,7 @@ impl Bindings {
         });
         if deadzone != 0 || left || right || sticks.is_some() {
             let approvals = approvals.clone();
-            input.push_named("vibeshine.gamepad-plan", move |mut event, next, _| {
+            input.push_named("host.input.gamepad-plan", move |mut event, next, _| {
                 if let InputEvent::GamepadState {
                     pad, active_mask, ..
                 } = event
@@ -182,7 +182,7 @@ impl Bindings {
         });
         if rumble < 100 || pcm < 100 || limits.is_some() {
             let approvals = approvals.clone();
-            feedback.push_named("vibeshine.gamepad-plan", move |(), next, _| {
+            feedback.push_named("host.input.gamepad-plan", move |(), next, _| {
                 let mut messages = next.call(())?;
                 // The permission may have been withdrawn while polling.
                 for message in &mut messages {

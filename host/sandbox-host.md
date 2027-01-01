@@ -40,7 +40,7 @@ Build `cargo build --manifest-path host/Cargo.toml --locked --features worker
 --example encoder_policy`. Package the executable with
 [its manifest](examples/encoder_policy.manifest.json) under the identity in
 [the graph](examples/encoder_policy.json). Adjust the application selectors
-and deployment paths. Review with `vibeshine-module-state review-interfaces
+and deployment paths. Review with `streaming-host-module-state review-interfaces
 DATABASE GRAPH`, approve individual grants and select the absolute graph
 through `VIBESHINE_SESSION_HOOKS`. A v3 manifest also enables that package's
 own private storage. This example records observations there.

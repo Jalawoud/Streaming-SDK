@@ -79,7 +79,7 @@ impl EncoderModule {
             .config
             .snapshot()
             .inspect_err(|_| {
-                let _ = diagnostic_logger("vibeshine-core.encoder").record_warning(
+                let _ = diagnostic_logger(crate::log_owner::ENCODER).record_warning(
                     Warning::new(
                         "Could not read the PyroWave offer settings",
                         "The committed Core State SDK record was unavailable or invalid",
@@ -167,7 +167,7 @@ impl EncoderModule {
         preferred: Option<&str>,
         hooks: impl FnOnce(&ProviderContext) -> EncoderHooks + Send + 'static,
     ) -> Result<EncoderVideo, Error> {
-        let logger = diagnostic_logger("vibeshine-core.encoder");
+        let logger = diagnostic_logger(crate::log_owner::ENCODER);
         let (config, mut selection, ceiling) = Self::configured(settings, config, &logger);
         if let Some(preferred) = preferred {
             if config.codec != Codec::PyroWave && matches!(selection, EncoderSelection::Auto) {
@@ -313,7 +313,7 @@ impl EncoderModule {
             .config
             .snapshot()
             .inspect_err(|_| {
-                let _ = diagnostic_logger("vibeshine-core.encoder").record_warning(
+                let _ = diagnostic_logger(crate::log_owner::ENCODER).record_warning(
                     Warning::new(
                         "Could not refresh RTX HDR settings",
                         "The committed State SDK record could not be read",
@@ -331,7 +331,7 @@ impl EncoderModule {
         )
         .inspect_err(|error| {
             error.warn(
-                &diagnostic_logger("vibeshine-core.encoder"),
+                &diagnostic_logger(crate::log_owner::ENCODER),
                 "encoder.control",
                 "Could not refresh RTX HDR settings",
                 "The encoder retains its current processing settings.",
@@ -533,7 +533,7 @@ impl EncoderModule {
         use crate::capture::{CaptureOutput, CaptureRequest, CaptureRoute};
         use std::sync::OnceLock;
 
-        let logger = diagnostic_logger("vibeshine-core.encoder");
+        let logger = diagnostic_logger(crate::log_owner::ENCODER);
         let settings = self.config.snapshot().inspect_err(|_| {
             warn(
                 "Could not read desktop capture settings for the encoder check",
@@ -664,7 +664,7 @@ impl EncoderModule {
 }
 
 fn tuning_entry((key, value): (&str, &Value)) -> Option<(String, TuningValue)> {
-    tuning_entry_with_logger((key, value), &diagnostic_logger("vibeshine-core.encoder"))
+    tuning_entry_with_logger((key, value), &diagnostic_logger(crate::log_owner::ENCODER))
 }
 
 fn tuning_entry_with_logger(
@@ -943,11 +943,11 @@ fn check_stopped(enforcement: streaming_host_services::Enforcement) {
     )
     .for_operation("encoder.check", FailureAction::FailOperation)
     .with_audit_id(enforcement.audit_id().get());
-    let _ = diagnostic_logger("vibeshine-core").record_warning(warning);
+    let _ = diagnostic_logger(crate::log_owner::CORE).record_warning(warning);
 }
 
 fn warn(warning: &str, cause: &str, outcome: &str) {
-    let _ = diagnostic_logger("vibeshine-core").record_warning(
+    let _ = diagnostic_logger(crate::log_owner::CORE).record_warning(
         Warning::new(warning, cause, outcome)
             .for_operation("encoder.check", FailureAction::FailOperation),
     );

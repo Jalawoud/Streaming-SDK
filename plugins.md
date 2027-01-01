@@ -102,7 +102,7 @@ For the signed interface worker path, put the declaration in the `plugin` member
 
 The announced interface and operations must agree with the signed declaration. A layer declares each operation configured for it. The operator still grants access and chooses the layer order. For a new API, a caller needs both a compatible direct dependency and an operator grant for each method it calls. Worker declarations can only narrow those grants. An optional layer may release an operation via `yieldTo`. An interface provider must retain its base implementation. Existing all-legacy sessions keep their existing rules.
 
-Run `vibeshine-module-state lock-interfaces SESSION.json` to print pins for versioned providers and layers. Add the resulting object as `lock` in the operator's session file. A pin covers the full signed artifact, including the embedded declaration. The command requires a commit on each participating worker. It does not start workers or include one-shot consumers.
+Run `streaming-host-module-state lock-interfaces SESSION.json` to print pins for versioned providers and layers. Add the resulting object as `lock` in the operator's session file. A pin covers the full signed artifact, including the embedded declaration. The command requires a commit on each participating worker. It does not start workers or include one-shot consumers.
 
 ## Distribution
 

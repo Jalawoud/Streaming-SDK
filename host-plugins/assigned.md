@@ -44,7 +44,7 @@ Keep the deployment file under operator control. Use a distinct resource ID for 
 }
 ```
 
-Run `vibeshine-module-state review-assigned DATABASE CONFIG.json` and review the exact package and resource scope. A privileged Linux host must also set `config.account` to a non-root `{"uid":…,"gid":…}`. Omit it on Windows. Use `decide-permissions` locally for Admin approval.
+Run `streaming-host-module-state review-assigned DATABASE CONFIG.json` and review the exact package and resource scope. A privileged Linux host must also set `config.account` to a non-root `{"uid":…,"gid":…}`. Omit it on Windows. Use `decide-permissions` locally for Admin approval.
 
 In the host, use `streaming_host_plugins::interfaces::assigned::Config::load`, then `config.review(&module, db)` and `config.open(&module, db)`. Pass the result to the existing capture or library trait consumer. For an observer or processor, call `provider.frame(&mut picture, &mut decision)` or `provider.append(&mut hooks, project, commit)`. The host supplies a projection from its own frame type and a commit callback for processors. Copy only active tightly packed pixels. An observer cannot replace a frame. The adapter discards a failed edit and retires the optional hook. This synchronous copy path supports Bgra8, Rgba8, Rgba16Float and Rgb10A2, at most 8192 per axis and 128 MiB per picture. It does not import native textures or DMA-BUFs.
 

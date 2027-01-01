@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use streaming_host_core::Error;
 use streaming_host_core::{AdminRuntime, AdminService, Pairing, PairingService, Product};
+use streaming_host_module_state::logging::owner as log_owner;
 use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     network::NetworkError,
@@ -43,7 +44,7 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
         match load() {
             Ok(provider) => pairing.with_steam_library_source(Box::new(provider)),
             Err(_) => {
-                let _ = streaming_host_module_state::diagnostic_logger("vibeshine-host")
+                let _ = streaming_host_module_state::diagnostic_logger(crate::log_owner::SERVICE)
                     .log_warning(
                         "Signed Steam library unavailable",
                         "The configured package, review or startup could not be confirmed",
@@ -88,11 +89,12 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
         Some(path) => pairing.with_signed_encoder(Path::new(&path), _host),
         #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
         Some(_) => {
-            let _ = streaming_host_module_state::diagnostic_logger("vibeshine-host").log_warning(
-                "Signed playback encoder is unavailable",
-                "The isolated video channel requires Linux or Windows x64",
-                "The host keeps its built-in encoder routes.",
-            );
+            let _ = streaming_host_module_state::diagnostic_logger(crate::log_owner::SERVICE)
+                .log_warning(
+                    "Signed playback encoder is unavailable",
+                    "The isolated video channel requires Linux or Windows x64",
+                    "The host keeps its built-in encoder routes.",
+                );
             pairing
         }
         None => pairing,
@@ -457,7 +459,7 @@ fn dispatch(
     for bind in [http, https] {
         grants.allow_tcp_listen(bind, peers.iter().copied());
     }
-    let network = host.plugin_network("vibeshine-core", grants);
+    let network = host.plugin_network(crate::log_owner::CORE, grants);
     let pairing = Pairing::open(Path::new(database), |request| {
         eprintln!(
             "Pairing request {} from {}. Enter its ticket and the four digits shown by Moonlight.",
@@ -806,7 +808,7 @@ fn serve_with_operator(
     };
     let logs = init_logs(database)?;
     if let Err(error) = logs.start_diagnostics() {
-        let _ = streaming_host_module_state::diagnostic_logger("vibeshine-core").log_warning(
+        let _ = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE).log_warning(
             "Plugin diagnostics unavailable",
             &error.message,
             "The console cannot show live plugin timings. Streaming and ordinary logs remain available.",
@@ -986,7 +988,7 @@ fn serve_with_operator(
     let core_updates = streaming_host_core::CoreUpdates::new(move |action, argument| {
         modules::run_updates(provider, action, argument)
     });
-    let port_logger = streaming_host_module_state::diagnostic_logger("vibeshine-core");
+    let port_logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::CORE);
     #[cfg(moonlight_host)]
     let discovery_logger = streaming_host_module_state::diagnostic_logger("moonlight-discovery");
 
@@ -1070,7 +1072,7 @@ fn serve_with_operator(
                         grants.allow_rtsp_lan(addr, streaming_host_core::lan_netmask);
                     }
                 }
-                let network = host.plugin_network("vibeshine-core", grants);
+                let network = host.plugin_network(crate::log_owner::CORE, grants);
                 let mut moonlight =
                     PairingService::bind(pairing.clone(), host.clone(), &network, http, https)?;
                 if background {
@@ -1373,7 +1375,7 @@ mod tests {
         let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let mut grants = PluginNetworkGrants::default();
         grants.allow_tcp_listen(bind, [Ipv4Addr::LOCALHOST.into()]);
-        let network = host.plugin_network("vibeshine-core", grants);
+        let network = host.plugin_network(crate::log_owner::CORE, grants);
         let pairing = Arc::new(configure_clients(pairing, &host)?);
         let server = PairingService::bind(pairing, host, &network, bind, bind)?;
         let mut stream = TcpStream::connect(server.http_addr())?;

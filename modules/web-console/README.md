@@ -34,11 +34,11 @@ Use the same absolute `STREAMING_MODULES` path and service account for the
 CLI and host.
 
 ```sh
-vibeshine-core modules check host.management.console
-vibeshine-core modules update host.management.console
-vibeshine-core modules status host.management.console
+streaming-host modules check host.management.console
+streaming-host modules update host.management.console
+streaming-host modules status host.management.console
 # To return to the previous release or the bundled console:
-vibeshine-core modules rollback host.management.console
+streaming-host modules rollback host.management.console
 ```
 
 Restart the management listener to activate the selection, then reload open
@@ -55,5 +55,5 @@ web build. The test creates a temporary publisher and uses a private network
 and an isolated protected-state broker.
 
 ```sh
-python3 -B modules/web-console/test-host.py /path/to/vibeshine-module-state /path/to/vibeshine-core --dist /path/to/web/dist
+python3 -B modules/web-console/test-host.py /path/to/streaming-host-module-state /path/to/streaming-host --dist /path/to/web/dist
 ```

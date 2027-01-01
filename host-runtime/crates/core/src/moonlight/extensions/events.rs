@@ -65,7 +65,7 @@ impl Pairing {
     /// Subscribe a trusted session listener. It cannot veto a launch. A
     /// stalled listener does not block another listener or the media loop.
     pub fn with_session_hooks(mut self, hooks: impl SessionHooks) -> Self {
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
         self.extensions.listeners.add(hooks, &logger);
         self
     }
@@ -76,7 +76,7 @@ impl Pairing {
         hooks: impl SessionHooks,
         callbacks: Callbacks,
     ) -> Self {
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
         self.extensions
             .listeners
             .start_mediated(&logger, callbacks, move |_| Ok(hooks));
@@ -269,7 +269,7 @@ impl Listeners {
         let color = self.frames.iter().find_map(|source| {
             if deadline >= until || Instant::now() >= deadline {
                 warn(
-                    &streaming_host_module_state::diagnostic_logger("vibeshine-core.session"),
+                    &streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION),
                     "Too little PLAY time remains to request a frame plan",
                 );
                 return None;
@@ -284,7 +284,7 @@ impl Listeners {
             for source in self.processors.iter() {
                 if deadline >= until || Instant::now() >= deadline {
                     warn(
-                        &streaming_host_module_state::diagnostic_logger("vibeshine-core.session"),
+                        &streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION),
                         "Too little PLAY time remains for optional endpoint processing",
                     );
                     break;

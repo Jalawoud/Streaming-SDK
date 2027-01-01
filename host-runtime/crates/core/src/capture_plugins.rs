@@ -33,8 +33,13 @@ impl CapturePlugins {
         settings: Option<&PluginSettings>,
     ) -> Self {
         Self(
-            CaptureObservers::load_configured(config, diagnostics, settings, "vibeshine-core"),
-            diagnostics.logger("vibeshine-core"),
+            CaptureObservers::load_configured(
+                config,
+                diagnostics,
+                settings,
+                crate::log_owner::CAPTURE,
+            ),
+            diagnostics.logger(crate::log_owner::CAPTURE),
         )
     }
 
@@ -134,6 +139,7 @@ mod tests {
             let config_path = config.to_owned();
             let load = thread::spawn(move || {
                 let observers = CapturePlugins::load(&config_path, logger);
+                assert_eq!(observers.1.owner(), Some("host.video.capture"));
                 finish.send(observers.0.is_empty()).unwrap();
             });
             let record = records.recv_timeout(Duration::from_secs(1));

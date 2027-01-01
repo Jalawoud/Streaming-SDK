@@ -125,7 +125,7 @@ impl Bindings {
             let logger = context.logger().clone();
             let pixels = Pixels::compile(matrix);
             let mut warned = false;
-            hooks.push_named("vibeshine.frame-plan", move |mut frame, next, _| {
+            hooks.push_named("host.video.frame-plan", move |mut frame, next, _| {
                 if lease
                     .as_ref()
                     .is_some_and(|plan| plan.live().next() != Some(matrix))

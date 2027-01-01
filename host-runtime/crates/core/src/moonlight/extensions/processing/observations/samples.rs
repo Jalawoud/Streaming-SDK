@@ -132,7 +132,7 @@ impl Observers {
         let Some(source) = sender.live.source.clone() else {
             return;
         };
-        hooks.push_named("vibeshine.haptics-observe", move |(), next, _| {
+        hooks.push_named("host.input.haptics-observe", move |(), next, _| {
             let messages = next.call(())?;
             if sender.live.can_offer() {
                 for msg in messages.iter().take(CAPACITY) {
@@ -155,7 +155,7 @@ impl Observers {
         let Some(source) = sender.live.source.clone() else {
             return;
         };
-        hooks.push_named("vibeshine.gamepad-observe", move |event, next, _| {
+        hooks.push_named("host.input.gamepad-observe", move |event, next, _| {
             if let Some(slot) = event.controller_slot().filter(|&p| p < 16)
                 && source.slots & (1 << slot) != 0
                 && sender.live.can_offer()

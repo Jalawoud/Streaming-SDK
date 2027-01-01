@@ -68,7 +68,7 @@ impl Pairing {
             let mut hooks = SessionPlugins::from_shared(graph)?;
             let receipts = hooks.prepare.then(Receipts::default);
             hooks.receipts = receipts.clone();
-            let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+            let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
             self.extensions
                 .listeners
                 .add_graph(hooks, &logger, receipts);
@@ -92,7 +92,7 @@ impl Pairing {
             self.attach_graph(Arc::new(graph))
         });
         if load.is_err() {
-            let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+            let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
             let _ = logger.log_warning(
                 "Could not load the Moonlight session hooks",
                 "The configuration, signed packages or session hook registrations were unavailable or invalid",
@@ -119,7 +119,7 @@ impl FramePlanSource {
         generation: &Arc<std::sync::atomic::AtomicBool>,
         deadline: std::time::Instant,
     ) -> Option<super::Leased<ColorMatrix>> {
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
         let mut selected = None;
         let mut outcome = Decision::fulfilled();
         let replies = self

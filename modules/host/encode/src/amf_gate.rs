@@ -241,7 +241,7 @@ fn refused(reason: state::Refusal, identity: &str) -> EncoderError {
         state::Refusal::Quarantined => EncoderError::new(
             EncoderErrorKind::Unavailable,
             format!(
-                "AMD adapter {identity} exceeded its driver watchdog. Restart Vibeshine to retry it"
+                "AMD adapter {identity} exceeded its driver watchdog. Restart the host to retry it"
             ),
         ),
     }

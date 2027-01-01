@@ -74,7 +74,7 @@ impl DesktopCapture {
         configure: impl FnOnce(&ProviderContext, &CaptureRequest, &mut Hooks) + Send + 'static,
     ) -> Result<CaptureLayer<O>, LayerError> {
         self.start_mapped(
-            diagnostic_logger("vibeshine-core.capture"),
+            diagnostic_logger(crate::log_owner::CAPTURE),
             request,
             video,
             move |ctx, request, _, hooks| configure(ctx, request, hooks),
@@ -98,7 +98,7 @@ impl DesktopCapture {
         P: CaptureProvider<Frame = EncoderFrame> + 'static,
     {
         self.start_mapped(
-            diagnostic_logger("vibeshine-core.capture"),
+            diagnostic_logger(crate::log_owner::CAPTURE),
             request,
             video,
             move |ctx, request, _, hooks| configure(ctx, request, hooks),

@@ -2,7 +2,7 @@
 
 Signed primary, dialect, extension, menu and listener roles run on Linux and Windows x64. The walkthrough below uses Linux. On Windows use a standalone Windows worker and an explicitly reviewed User deployment. Omit `worker_account`. Separate multiple operator paths using the platform path-list separator. The host still authenticates clients and approves actions.
 
-Use a Linux host distribution that supports `streaming.client-protocol` major 2 and its matching `vibeshine-module-state` executable. This example uses Rust 2024, OpenSSL 3, Python 3, Linux user namespaces and Bubblewrap with `--disable-userns` and `--ro-bind-data`. Run the example as a non-root user. The operator supplies the trusted public key and approves the configuration.
+Use a Linux host distribution that supports `streaming.client-protocol` major 2 and its matching `streaming-host-module-state` executable. This example uses Rust 2024, OpenSSL 3, Python 3, Linux user namespaces and Bubblewrap with `--disable-userns` and `--ro-bind-data`. Run the example as a non-root user. The operator supplies the trusted public key and approves the configuration.
 
 SDK 0.7 uses the same client protocol major as 0.4 through 0.6. See the [0.7 migration notes](README.md#moving-from-06-to-07) for conditional cancellation, object metadata and initial video repair. Use a matching host and rebuild any participating layers for [live stream reads](README.md#moving-from-05-to-06), opt-in operation availability, timing, standard report inputs, byte ranges, periodic adjustments or confirmed replies. See the [migration notes](README.md#moving-from-04-to-05). The [Workshop example](examples/client_dialect.rs) keeps connection state and implements its own policy using these hooks.
 
@@ -32,7 +32,7 @@ Edit the copied provider. The [protocol trait](src/client.rs) defines callbacks.
 
 ## Verify a local development package
 
-This example assumes `vibeshine-module-state` is on PATH. Use an empty working directory for each new signing identity. Retain the private key with the developer. Only distribute the operator folder after checking its contents. Production operators must verify the pinned public key independently of the package.
+This example assumes `streaming-host-module-state` is on PATH. Use an empty working directory for each new signing identity. Retain the private key with the developer. Only distribute the operator folder after checking its contents. Production operators must verify the pinned public key independently of the package.
 
 ```sh
 umask 077
@@ -40,7 +40,7 @@ mkdir operator
 cp output/debug/example-client operator/worker
 openssl genpkey -algorithm ED25519 -out development.key
 openssl pkey -in development.key -pubout -out operator/plugin.pem
-vibeshine-module-state signing-input example.orchard operator/worker > message
+streaming-host-module-state signing-input example.orchard operator/worker > message
 openssl pkeyutl -sign -rawin -inkey development.key -in message -out operator/plugin.sig
 cat > operator/client.json <<'JSON'
 {
@@ -56,7 +56,7 @@ cat > operator/client.json <<'JSON'
   }]
 }
 JSON
-vibeshine-module-state run-interfaces check.sqlite operator/client.json
+streaming-host-module-state run-interfaces check.sqlite operator/client.json
 ```
 
 The last command verifies and starts the provider for the interface handshake, then exits. It does not pair a device. Rebuild and re-sign the exact executable after any change. Reuse the same pinned publisher and package ID for upgrades that should retain private state.

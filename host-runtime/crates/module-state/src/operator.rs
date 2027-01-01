@@ -51,7 +51,7 @@ fn write_package(output: &Path, package: &[u8]) -> io::Result<()> {
     };
     for attempt in 0..32 {
         let path = parent.join(format!(
-            ".vibeshine-package-{}-{attempt}",
+            ".streaming-package-{}-{attempt}",
             std::process::id()
         ));
         match builder.create(&path) {

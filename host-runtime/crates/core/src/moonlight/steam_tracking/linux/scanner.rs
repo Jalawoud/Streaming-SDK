@@ -21,7 +21,7 @@ impl ProcessScanner {
         let (requests, incoming) = mpsc::sync_channel(1);
         let (outgoing, results) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new()
-            .name("vibeshine-steam-scan".into())
+            .name("host-steam-scan".into())
             .spawn(move || {
                 while incoming.recv().is_ok() {
                     if outgoing.try_send(read()).is_err() {

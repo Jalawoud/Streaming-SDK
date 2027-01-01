@@ -49,7 +49,7 @@ impl EncoderModule {
         path: &Path,
     ) {
         if self.playback.is_some() {
-            let _ = diagnostic_logger("vibeshine-core.encoder").log_warning(
+            let _ = diagnostic_logger(crate::log_owner::ENCODER).log_warning(
                 "A second playback encoder was skipped",
                 "This host already selected a signed playback encoder",
                 "The first package and its approved resources remain selected.",

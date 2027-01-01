@@ -14,6 +14,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use streaming_host_sdk::logging::{Diagnostic, Logger};
 
+/// Built-in diagnostic sources, independent of the application's storage,
+/// signing and worker identities. External providers retain their own IDs.
+pub mod owner {
+    pub const CORE: &str = "host.runtime.core";
+    pub const SERVICE: &str = "host.runtime.service";
+    pub const CLIENTS: &str = "host.runtime.clients";
+    pub const SESSION: &str = "host.session.control";
+    pub const CAPTURE: &str = "host.video.capture";
+    pub const DISPLAY: &str = "host.video.display";
+    pub const ENCODER: &str = "host.video.encoder";
+}
+
 const SEGMENT_BYTES: u64 = 5 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 4096;

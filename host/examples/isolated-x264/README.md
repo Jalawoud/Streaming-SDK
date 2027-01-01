@@ -139,7 +139,7 @@ desktop handles are transferred.
    before granting `streaming.worker/1 encoder` for **playback**. This authorizes
    receipt of actual video. A diagnostic decision alone is insufficient.
 2. Set `VIBESHINE_ENCODER_PROVIDER` to the absolute path and start the matching
-   Amaterasu host with that database. A qualified preference is `example.cpu/x264`.
+   host with that database. A qualified preference is `example.cpu/x264`.
    On Windows the qualified choice is required, in an ordinary interactive
    user session with eligible SDR capture on the Default desktop. A source
    transition retires the lease. No secure desktop or service capture is offered.
@@ -148,7 +148,7 @@ desktop handles are transferred.
    An explicit backend requirement can prevent recovery. The host never loads
    the rejected package as native code.
 
-For synthetic diagnostics use `vibeshine-core encode-check DATABASE --provider
+For synthetic diagnostics use `streaming-host encode-check DATABASE --provider
 CONFIG --synthetic` and review the separate diagnostic record. A successful
 built-in encode alone cannot establish that the configured worker ran. Check
 the actual backend.

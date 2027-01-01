@@ -19,7 +19,7 @@ pub fn schema() -> Schema {
             Field {
                 key: "card".into(),
                 label: "DRM card number".into(),
-                description: Some("Use −1 to locate the managed Vibeshine card automatically, or enter its card number.".into()),
+                description: Some("Use −1 to locate the managed DRM card automatically, or enter its card number.".into()),
                 kind: FieldKind::Integer {
                     default: -1,
                     min: Some(-1),

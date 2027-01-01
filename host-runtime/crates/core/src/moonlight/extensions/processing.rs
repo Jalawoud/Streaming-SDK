@@ -334,7 +334,7 @@ mod broker {
             let Some(grants) = grants.as_deref() else {
                 return;
             };
-            let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+            let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
             let skip = |reason: &str, audit| {
                 let mut warning = Warning::new(
                     "Skipped a session processing plan",

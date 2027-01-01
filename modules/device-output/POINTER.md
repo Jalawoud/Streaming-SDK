@@ -17,8 +17,8 @@ from `target/release/examples` with [publish.py](../publish.py), the module
 ID and contract above, the target reported by `modules list`, and a higher
 stable version. Configure the host's operator-owned `STREAMING_MODULES`
 file as described in the [module guide](../README.md).
-Run `vibeshine-core modules update host.input.pointer` to select a release or
-`vibeshine-core modules rollback host.input.pointer` to restore the prior selection.
+Run `streaming-host modules update host.input.pointer` to select a release or
+`streaming-host modules rollback host.input.pointer` to restore the prior selection.
 Substitute `host.input.controller` for a Windows driver port update.
 
 A pointer helper pins its converter at first permitted delivery. Device

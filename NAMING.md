@@ -85,6 +85,20 @@ manifest cannot be relabeled. Keep old releases available to older clients.
 Run `modules list` on each build to see the modules available for its platform,
 features and installed providers.
 
+## Host diagnostics
+
+Use application-neutral IDs for built-in log sources, network audit origins
+and hook names. The [built-in owners](host-plugins/src/logging.rs) include
+`host.runtime.core`, `host.runtime.service`, `host.runtime.clients`,
+`host.session.control`, `host.video.capture`, `host.video.display` and
+`host.video.encoder`. Keep the same ID in diagnostics, log filters and links.
+Portable session and media adapters append their instance number. Independently
+registered providers keep their own IDs.
+
+Filters match the recorded ID exactly. Older records keep the ID they were
+written with. Changing a diagnostic source does not rename a storage owner,
+a signed package or a caller in a worker protocol.
+
 ## Source and binary compatibility
 
 - Use `Streaming*` types, `STREAMING_*` macros and `streaming_*` entry points

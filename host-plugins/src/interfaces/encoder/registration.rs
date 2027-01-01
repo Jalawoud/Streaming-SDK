@@ -26,7 +26,7 @@ struct Registration {
 }
 
 fn failed(reason: &str) {
-    let _ = diagnostic_logger("vibeshine-core.encoder").record_warning(
+    let _ = diagnostic_logger(crate::logging::owner::ENCODER).record_warning(
         Warning::new(
             "Could not register the configured signed encoder",
             reason,

@@ -102,9 +102,11 @@ impl Foreground {
                 loop {
                     let observation = probe(provider, &identity);
                     if observation.is_none() && !warned {
-                        let _ = log.log_warning("RTX HDR foreground check unavailable",
-                        "The Vibeshine application focus helper could not verify the selected game",
-                        "Desktop brightness remains active until the game is confirmed");
+                        let _ = log.log_warning(
+                            "RTX HDR foreground check unavailable",
+                            "The application focus helper could not verify the selected game",
+                            "Desktop brightness remains active until the game is confirmed",
+                        );
                     }
                     warned = observation.is_none();
                     if send

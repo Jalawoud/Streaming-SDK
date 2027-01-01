@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Keep application identity out of package names and new public entry points."""
+"""Keep application identity out of SDK packages, entry points and diagnostics."""
 from pathlib import Path
 import argparse
 import json
+import os
 import re
 import tomllib
 
@@ -52,7 +53,7 @@ for manifest in (root / "modules/host").glob("*/Cargo.toml"):
     if not name.startswith("streaming-host-"):
         errors.append(f"{manifest}: invalid host crate name {name}")
 
-brand = re.compile(r"(?i)\b(?:m[0-9]+_|tsuki|amaterasu|vibeshine)")
+brand = re.compile(r"(?i)\b(?:m[0-9]+_|moonlight[ _-]?7|tsuki|amaterasu|vibeshine|vibepollo)")
 for directory in ("abi/include", "client/include", "host/portable/include", "host-plugins/capi/include"):
     for header in (root / directory).glob("*.h*"):
         for line, text in enumerate(header.read_text().splitlines(), 1):
@@ -80,6 +81,31 @@ for directory in ("plugins/src", "plugins/native", "modules/client", "runtime/na
             text = re.sub(r"\b" + re.escape(symbol) + r"\b", "", text)
         if legacy.search(text) or pairing.search(text):
             errors.append(f"{source}: legacy plugin or application-specific pairing name")
+
+# Inspect attribution sites, not arbitrary string literals. Storage owners,
+# worker callers and signed package IDs have separate compatibility rules.
+diagnostic_id = re.compile(
+    r'\b(?:diagnostic_logger|logger|plugin_network|push_named|with_owner|Logger::stderr)\(\s*'
+    r'|\blet\s+(?:log_)?owner\s*=\s*(?:format!\(\s*)?'
+    r'|\bconst\s+(?:MODULE_ID|LOG_OWNER)\s*:\s*&str\s*=\s*'
+)
+for path, folders, files in os.walk(root):
+    folders[:] = [f for f in folders if f not in {".git", "target", "node_modules"}]
+    for name in files:
+        if not name.endswith(".rs"):
+            continue
+        source = Path(path) / name
+        text = source.read_text()
+        if source == root / "host-plugins/src/logging.rs":
+            for owner in re.findall(r'pub const \w+: &str = "([^"]+)"', text):
+                if not re.fullmatch(r"host(?:\.[a-z][a-z0-9-]*){2}", owner) or brand.search(owner):
+                    errors.append(f"{source}: invalid built-in diagnostic ID {owner}")
+        if not brand.search(text):
+            continue
+        for site in diagnostic_id.finditer(text):
+            if text.startswith('"', site.end()) and brand.match(text, site.end() + 1):
+                line = text.count("\n", 0, site.start()) + 1
+                errors.append(f"{source}:{line}: branded diagnostic or hook ID")
 
 builder = (root / "modules/release/build.py").read_text()
 release_ids = set(re.findall(r'yield "([^"]+)"', builder))
@@ -111,4 +137,4 @@ for app in args.app:
 
 if errors:
     raise SystemExit("\n".join(errors))
-print("SDK package names and headers verified")
+print("SDK package names, headers and diagnostic IDs verified")

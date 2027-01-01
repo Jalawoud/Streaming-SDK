@@ -237,7 +237,7 @@ impl Observers {
             live: live.clone(),
             missed: missed.clone(),
         };
-        let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
+        let logger = streaming_host_module_state::diagnostic_logger(crate::log_owner::SESSION);
         let worker_log = logger.clone();
         match std::thread::Builder::new()
             .name("session-media-reports".into())
