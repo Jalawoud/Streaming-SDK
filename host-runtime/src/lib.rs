@@ -698,6 +698,28 @@ fn start_installed_bundle(config: &Path, args: &[String]) -> Result<(), Error> {
     }
 }
 
+#[cfg(moonlight_host)]
+fn monitor_console(
+    mut pipe: impl io::Read,
+    handoff: &streaming_host_core::handoff::ConsoleHandoff,
+) {
+    // Fixed records, inherited anonymous pipe only. An incomplete record,
+    // unexpected command or parent exit must never promote a desktop.
+    let mut command = [0; 1];
+    while pipe.read_exact(&mut command).is_ok() {
+        match command[0] {
+            b'P' if handoff.suspend() => (),
+            b'D' => {
+                let mut generation = [0; 32];
+                if pipe.read_exact(&mut generation).is_err() || !handoff.approve(generation) {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
 fn monitor_supervisor(
     mut input: impl io::Read,
     stopping: &std::sync::atomic::AtomicBool,
@@ -817,25 +839,36 @@ fn serve_with_operator(
             if args.get(1).is_some_and(|arg| arg == "--portable") {
                 return Err("a portable host cannot serve a login screen".into());
             }
-            if background || pin.len() != 64 {
+            if background || (pin != "paired" && pin.len() != 64) {
                 return Err(
-                    "expected one greeter certificate fingerprint and a desktop session".into(),
+                    "expected paired or a greeter certificate fingerprint and a desktop session"
+                        .into(),
                 );
             }
-            let digest = <[u8; 32]>::try_from(
-                data_encoding::HEXLOWER.decode(pin.to_ascii_lowercase().as_bytes())?,
-            )
-            .map_err(|_| "expected one SHA-256 certificate fingerprint")?;
-            (Some(digest), rest)
+            (Some(pin.as_str()), rest)
         }
         _ => (None, devices),
     };
     #[cfg(not(all(feature = "host-service", moonlight_host)))]
-    let greeter: Option<[u8; 32]> = None;
+    let greeter: Option<&str> = None;
     #[cfg(target_os = "linux")]
     let (desktop, devices) = match devices {
         [flag, value, rest @ ..] if flag == "--desktop-source" => (Some(value), rest),
         _ => (None, devices),
+    };
+    #[cfg(moonlight_host)]
+    let (handoff, devices) = match devices {
+        [flag, rest @ ..] if flag == "--console-handoff" => {
+            if !supervised || greeter.is_none() || !cfg!(any(windows, target_os = "linux")) {
+                return Err("console handoff requires a supervised sign-in host".into());
+            }
+            #[cfg(target_os = "linux")]
+            if desktop.is_some() || std::env::var_os("STREAMING_PLASMA_LOGIN").is_none() {
+                return Err("console handoff requires Plasma Login".into());
+            }
+            (true, rest)
+        }
+        _ => (false, devices),
     };
     let (init_port, devices) = match devices {
         [flag, port, rest @ ..] if flag == "--init-port" => (Some(port.parse::<u16>()?), rest),
@@ -883,9 +916,33 @@ fn serve_with_operator(
     };
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let pairing = portable::attach(pairing, libraries, app.id, database);
-    #[cfg(moonlight_host)]
+    #[cfg(all(feature = "host-service", moonlight_host))]
     let pairing = match greeter {
-        Some(pin) => pairing.for_greeter(pin),
+        Some("paired") => pairing.for_paired_greeter(),
+        Some(pin) => pairing.for_greeter(
+            data_encoding::HEXLOWER
+                .decode(pin.to_ascii_lowercase().as_bytes())?
+                .try_into()
+                .map_err(|_| "expected one SHA-256 certificate fingerprint")?,
+        ),
+        None => pairing,
+    };
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (restart, wait) = std::sync::mpsc::sync_channel(1);
+    #[cfg(moonlight_host)]
+    let handoff = handoff.then(|| {
+        let stopping = stopping.clone();
+        let wake = restart.clone();
+        Arc::new(streaming_host_core::handoff::ConsoleHandoff::new(
+            move || {
+                stopping.store(true, Ordering::Release);
+                let _ = wake.try_send(());
+            },
+        ))
+    });
+    #[cfg(moonlight_host)]
+    let pairing = match &handoff {
+        Some(h) => pairing.with_console_handoff(h.clone()),
         None => pairing,
     };
     let pairing = Arc::new(if background {
@@ -928,8 +985,7 @@ fn serve_with_operator(
     let port_logger = streaming_host_module_state::diagnostic_logger("vibeshine-core");
     #[cfg(moonlight_host)]
     let discovery_logger = streaming_host_module_state::diagnostic_logger("moonlight-discovery");
-    let stopping = Arc::new(AtomicBool::new(false));
-    let (restart, wait) = std::sync::mpsc::sync_channel(1);
+
     #[cfg(moonlight_host)]
     if let Err(error) = ctrlc::try_set_handler({
         let stopping = stopping.clone();
@@ -952,7 +1008,16 @@ fn serve_with_operator(
         let wake = restart.clone();
         std::thread::Builder::new()
             .name("supervisor-lifetime".into())
-            .spawn(move || monitor_supervisor(io::stdin().lock(), &stopping, &wake))?;
+            .spawn(move || {
+                #[cfg(moonlight_host)]
+                if let Some(h) = handoff {
+                    monitor_console(io::stdin().lock(), &h);
+                    stopping.store(true, Ordering::Release);
+                    let _ = wake.try_send(());
+                    return;
+                }
+                monitor_supervisor(io::stdin().lock(), &stopping, &wake)
+            })?;
     }
     while !stopping.load(Ordering::Acquire) {
         let preferred = pairing.configured_port()?;

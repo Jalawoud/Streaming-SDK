@@ -172,6 +172,14 @@ impl Recovery {
         }
     }
 
+    pub(in crate::moonlight::media) fn suspend_console(&mut self) {
+        self.retire_source();
+        self.probe = None;
+        self.pending_since = None;
+        self.empty_since = None;
+        self.next_poll = Instant::now();
+    }
+
     pub(in crate::moonlight::media) fn empty(&mut self, now: Instant) {
         self.empty_since.get_or_insert(now);
     }

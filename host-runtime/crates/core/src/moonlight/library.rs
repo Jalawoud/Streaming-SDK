@@ -73,6 +73,9 @@ pub(super) struct App {
     pub id: u32,
     pub uuid: String,
     pub order: usize,
+    // Pin only the selected local entry, including prep and detached commands.
+    // A catalog edit during sign-in must not substitute a new command.
+    pub(super) sign_in_record: Option<std::sync::Arc<Value>>,
     pub compatibility: crate::client::policy::AppPolicy,
     pub client_values: streaming_host_sdk::settings::Values,
     pub preset: bool,
@@ -103,6 +106,14 @@ pub(super) struct App {
 }
 
 impl App {
+    pub(super) fn sign_in_eligible(&self, pairing: &crate::Pairing) -> bool {
+        pairing.deferred_library()
+            && self.id > 1
+            && !self.preset
+            && self.monitor_overrides.is_none()
+            && self.visible_in_catalog(&pairing.protocol.buttons)
+    }
+
     pub(super) fn visible_in_catalog(&self, controls: &SessionControls) -> bool {
         self.monitor_overrides.is_some() || !controls.reserved_title(&self.name)
     }
@@ -214,6 +225,7 @@ pub(super) fn desktop() -> App {
         id: 1,
         uuid: String::new(),
         order: 0,
+        sign_in_record: None,
         compatibility: Default::default(),
         client_values: Default::default(),
         preset: false,
@@ -259,9 +271,18 @@ pub(super) fn find_app(pairing: &crate::Pairing, id: u32) -> Result<Option<App>,
     if records.iter().any(|r| r["remote-monitor-profile"] == true) {
         records = store.snapshot()?.value;
     }
-    Ok(available_apps(&records, &pairing.protocol.buttons)
+    let mut selected = available_apps(&records, &pairing.protocol.buttons)
         .into_iter()
-        .find(|app| app.id == id))
+        .find(|app| app.id == id);
+    if let Some(app) = &mut selected
+        && app.sign_in_eligible(pairing)
+    {
+        app.sign_in_record = records
+            .into_iter()
+            .find(|r| r["uuid"] == app.uuid)
+            .map(std::sync::Arc::new);
+    }
+    Ok(selected)
 }
 
 fn available_apps(records: &[Value], controls: &SessionControls) -> Vec<App> {
@@ -431,6 +452,7 @@ fn controls_catalog(records: &[Value], controls: &SessionControls) -> Vec<App> {
             uuid: uuid.to_owned(),
             order,
             compatibility,
+            sign_in_record: None,
             client_values: r
                 .as_object()
                 .into_iter()

@@ -151,6 +151,45 @@ time.sleep(10)
                     thread.join(2)
                 self.assertFalse(thread.is_alive())
 
+    def test_handoff_reuses_one_child_and_pins_the_published_inode(self):
+        from types import SimpleNamespace
+        from io import BytesIO
+        child = SimpleNamespace(stdin=BytesIO(), poll=lambda: None)
+        grant = ("3", "a" * 32, 106)
+        replaced = ("3", "a" * 32, 107)
+        with patch.object(adapter, "owner_session", side_effect=[None, grant, grant, replaced]), \
+             patch.object(adapter.time, "sleep"), patch.object(subprocess, "Popen") as launch:
+            adapter.transfer(child)
+            launch.assert_not_called()
+            self.assertEqual(child.stdin.getvalue(), b"PD" + b"a" * 32)
+
+    def test_handoff_times_out_without_a_desktop_grant(self):
+        from types import SimpleNamespace
+        from io import BytesIO
+        child = SimpleNamespace(stdin=BytesIO(), poll=lambda: None)
+        with patch.object(adapter, "owner_session", return_value=None), \
+             patch.object(adapter.time, "monotonic", side_effect=[1, 37]):
+            adapter.transfer(child)
+            self.assertEqual(child.stdin.getvalue(), b"P")
+
+    def test_only_active_local_owner_and_live_published_socket_can_continue(self):
+        good = (f"User={os.getuid()}\nClass=user\nService=plasmalogin\nType=wayland\n"
+                "Remote=no\nActive=yes\nState=active\nSeat=seat0\nLockedHint=no")
+        with tempfile.TemporaryDirectory() as runtime, patch.dict(os.environ, XDG_RUNTIME_DIR=runtime):
+            publication = Path(runtime, "vibeshine2-display")
+            publication.mkdir()
+            generation = "2" * 32
+            (publication / "current").symlink_to(generation)
+            def observe(props):
+                with patch.object(adapter, "output", side_effect=["4", props]):
+                    return adapter.owner_session()
+            self.assertIsNone(observe(good))
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(publication / generation))
+                self.assertEqual(observe(good)[:2], ("4", generation))
+                for key in good.splitlines():
+                    self.assertIsNone(observe(good.replace(key, "")), key)
+
     def test_wrong_session_and_non_greeter_are_refused(self):
         with patch.dict(os.environ, {"XDG_SESSION_ID": "12", "DISPLAY": ":0"}):
             for kind in ("user", "greeter"):

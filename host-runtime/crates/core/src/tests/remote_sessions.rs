@@ -1952,3 +1952,82 @@ fn ordinary_resume_joins_a_live_desktop_without_displacing_its_owner() {
     primary.pause();
     assert_eq!(sessions.current_app(), Some(1));
 }
+
+#[test]
+fn greeter_resumes_only_a_retained_sign_in_desktop() {
+    let db = Database::new();
+    let mut s = Service::configure(&db, |p| p.for_paired_greeter());
+    s.enable_streaming();
+    let device = Device::new();
+    let sessions = s.server.handler.sessions.as_ref().unwrap();
+    let resume = |query: &str| get(&s, &device, &format!("/resume?{KEYS}{query}"));
+    let tsuki = "&appid=1&pairedSessionApp=1&mode=1280x720x60";
+    assert!(resume(tsuki).contains("status_code=\"403\""));
+    s.pairing.host.trust(&device.cert, None).unwrap();
+    assert!(!resume(tsuki).contains("<resume>1"));
+    start(&s, &device, 1);
+    let stream = sessions.connect_fixture();
+    assert!(!resume(tsuki).contains("<resume>1"));
+    stream.pause();
+    for stale in ["&appid=2", "&pairedSessionApp=2"] {
+        assert!(!resume(stale).contains("<resume>1"));
+    }
+    for fields in [tsuki, ""] {
+        let response = resume(fields);
+        assert!(response.contains("<resume>1</resume>"), "{response}");
+        let resumed = sessions.connect_fixture();
+        assert!(resumed.reused_display);
+        resumed.pause();
+    }
+    s.pairing.host.forget(&device.cert).unwrap();
+    assert!(resume(tsuki).contains("status_code=\"403\""));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn plasma_library_selection_survives_reconnect_but_never_runs_actions_on_greeter() {
+    let db = Database::new();
+    let handoff = Arc::new(crate::handoff::ConsoleHandoff::new(|| {}));
+    let mut s = Service::configure(&db, |p| {
+        p.for_paired_greeter().with_console_handoff(handoff.clone())
+    });
+    s.enable_streaming();
+    let device = Device::new();
+    s.pairing.host.trust(&device.cert, None).unwrap();
+    let store = crate::catalog_store::CatalogStore::new(s.pairing.host.database.clone());
+    store.update(None, |_|Ok(vec![
+        json!({"uuid":"saved","name":"Saved & local","cmd":"fixture-only"}),
+        json!({"uuid":"not-allowed","name":"Elevated","cmd":"fixture-only","elevated":true}),
+        json!({"uuid":"6143e180-0867-4171-8532-d793fcaa2882","name":"Screen","remote-monitor-profile":true})
+    ])).unwrap();
+    let list = get(&s, &device, "/applist");
+    assert_eq!(list.matches("<App>").count(), 2, "{list}");
+    assert!(list.contains("Desktop") && list.contains("Saved &amp; local"));
+    let id = crate::catalog_store::moonlight_app_id("saved");
+    let sessions = s.server.handler.sessions.as_ref().unwrap();
+    for bad in [
+        Control::Input.id(),
+        Control::Monitor.id(),
+        crate::catalog_store::moonlight_app_id("6143e180-0867-4171-8532-d793fcaa2882"),
+    ] {
+        assert!(!launch(&s, &device, bad).contains("<gamesession>1"));
+    }
+    start(&s, &device, id);
+    let login = sessions.connect_fixture();
+    assert!(!login.has_application());
+    assert!(!login.session().client_commands && login.session().state_commands.is_empty());
+    login.pause();
+    assert_eq!(sessions.current_app(), Some(id));
+    assert!(!get(&s, &device, &format!("/resume?appid=1&{KEYS}")).contains("<resume>1"));
+    let reply = get(
+        &s,
+        &device,
+        &format!("/resume?appid={id}&pairedSessionApp={id}&{KEYS}"),
+    );
+    assert!(reply.contains("<resume>1</resume>"), "{reply}");
+    let resumed = sessions.connect_fixture();
+    assert!(resumed.reused_display && !resumed.has_application());
+    resumed.pause();
+    assert_eq!(field(&get(&s, &device, "/cancel"), "cancel"), "1");
+    assert_eq!(sessions.current_app(), None);
+}
