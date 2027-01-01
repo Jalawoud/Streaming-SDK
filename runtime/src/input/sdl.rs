@@ -40,7 +40,7 @@ mod linux_touch;
 
 struct Controller {
     #[cfg(target_os = "linux")]
-    guard: dualsense_lx::Guard,
+    guard: dualsense_lx::Attachment,
     #[cfg(target_os = "linux")]
     pointer: linux_touch::Pointer,
     #[cfg(target_os = "linux")]
@@ -179,6 +179,8 @@ struct Mapping {
     #[cfg(target_os = "linux")]
     guard: bool,
     #[cfg(target_os = "linux")]
+    guard_settings: Option<dualsense_lx::Settings>,
+    #[cfg(target_os = "linux")]
     capture_pointer: bool,
     buttons: [u32; BUTTONS.len()],
     triggers: Vec<u16>,
@@ -189,14 +191,25 @@ impl Mapping {
 
     fn request(classes: Vec<u8>) -> crate::control::Result<Self> {
         #[cfg(target_os = "linux")]
-        let guard = classes.contains(&3) && dualsense_lx::requested();
+        let settings = classes
+            .contains(&3)
+            .then(dualsense_lx::Settings::load)
+            .flatten();
+        #[cfg(target_os = "linux")]
+        let guard = settings.is_some();
         #[cfg(not(target_os = "linux"))]
         let guard = false;
-        Self::request_with(classes, guard, |request, size| {
+        let map = Self::request_with(classes, guard, |request, size| {
             // A refused version closes an isolated channel. Open a fresh
             // one for a legacy worker, never switch to native execution.
             crate::plugins::sdk_worker::Builtin::new(Pads::MODULE.id)?.request(request, size)
-        })
+        })?;
+        #[cfg(target_os = "linux")]
+        let map = Self {
+            guard_settings: settings.filter(|_| map.guard),
+            ..map
+        };
+        Ok(map)
     }
 
     fn request_with(
@@ -289,6 +302,8 @@ impl Mapping {
             invert,
             #[cfg(target_os = "linux")]
             guard: false,
+            #[cfg(target_os = "linux")]
+            guard_settings: None,
             #[cfg(target_os = "linux")]
             capture_pointer,
             buttons,
@@ -566,7 +581,11 @@ impl Pads {
         &mut self,
         focused: bool,
     ) -> crate::control::Result<(Sample, Option<&'static str>)> {
-        let result = self.read_active(|_| true, focused);
+        let result = if focused {
+            self.read()
+        } else {
+            self.read_active(|_| true, false)
+        };
         #[cfg(target_os = "linux")]
         {
             // Do not acquire from a cached frame: the Deck update thread may
@@ -746,8 +765,12 @@ impl Pads {
             for (index, pad) in self.controllers.iter_mut().enumerate() {
                 let (family, label) = identity(pad.model);
                 #[cfg(target_os = "linux")]
-                pad.guard
-                    .update(_focused && index == map.primary && map.guard, pad.handle);
+                pad.guard.update(
+                    map.guard_settings
+                        .as_ref()
+                        .filter(|_| _focused && index == map.primary),
+                    pad.handle,
+                );
                 let raw = pad.raw_sample();
                 let state = map.apply(raw);
                 sample.add(state, family, index == map.primary);

@@ -100,6 +100,8 @@ impl From<ControllerOptions> for Intent {
 
 #[cfg(any(sdl_controllers, test))]
 mod sdl;
+#[cfg(all(target_os = "linux", sdl_controllers))]
+pub(crate) use sdl::dualsense_lx::MODULE as DUALSENSE_GUARD;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Family {
@@ -1199,15 +1201,6 @@ mod session_pads {
             Ok((sample, Some("XInput")))
         }
     }
-    #[cfg(target_os = "linux")]
-    crate::plugins::builtin!(
-        sdl::Pads,
-        "sdl-gamepad",
-        "SDL mapped gamepads · DualSense Guard",
-        "controller-source/1",
-        sdl::dualsense_lx::settings
-    );
-    #[cfg(not(target_os = "linux"))]
     crate::plugins::builtin!(
         sdl::Pads,
         "sdl-gamepad",

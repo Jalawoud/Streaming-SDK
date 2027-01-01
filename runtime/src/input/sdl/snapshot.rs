@@ -561,20 +561,17 @@ impl Broker {
             let _lock = JoystickLock::acquire();
             #[cfg(target_os = "linux")]
             {
-                let selected = self.slots[0].filter(|_| {
-                    enabled
-                        && focused
-                        && self.mapper.is_none()
-                        && self
-                            .pads
-                            .mapping
-                            .as_ref()
-                            .is_some_and(|m| m.primary == 0 && m.guard)
-                });
+                let settings = self
+                    .pads
+                    .mapping
+                    .as_ref()
+                    .filter(|m| enabled && focused && self.mapper.is_none() && m.primary == 0)
+                    .and_then(|m| m.guard_settings.as_ref());
                 for device in &mut self.pads.controllers {
-                    device
-                        .guard
-                        .update(selected.is_some_and(|b| b.id == device.id), device.handle);
+                    device.guard.update(
+                        settings.filter(|_| self.slots[0].is_some_and(|b| b.id == device.id)),
+                        device.handle,
+                    );
                 }
             }
             for (index, binding) in self.slots.iter().enumerate() {
