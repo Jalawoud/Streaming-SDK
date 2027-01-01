@@ -24,11 +24,15 @@ struct ViewerHost {
   std::function<void()> dismiss;
   std::function<bool(const QString &, const QString &, const QJsonObject &)> save;
   bool rememberAccess = false;
-  // Optional native controls. Never implement either callback in a
+  // Optional native controls. Never implement these callbacks in a
   // replaceable scene. A selection alone cannot authorize a change.
   using Selection = std::function<void(int, int)>;
   std::function<void(QList<ViewerControl>, Selection)> choose = {};
   std::function<QString(const QString &, const QString &)> timing = {};
+  std::function<QJsonObject(const QString &, const QString &)> video = {};
+  // Resolve an automatic per-game choice after applying the final mode and
+  // codec. Return zero to leave the transport default in effect.
+  std::function<int(const QString &, const QString &, const QStringList &)> automaticRate = {};
 };
 
 struct ViewerFollowup {
@@ -42,6 +46,7 @@ struct ViewerFollowup {
 class ViewerSession {
   QByteArray nonce, ticket;
   QString reviewedTiming;
+  QJsonObject reviewedVideo;
   QJsonObject proposal;
   ViewerFollowup target;
   QElapsedTimer clock;
@@ -347,6 +352,7 @@ class ViewerSession {
   void clear() {
     ticket.clear();
     reviewedTiming.clear();
+    reviewedVideo = {};
     proposal = {};
     approved = false;
     choosing = false;
@@ -374,13 +380,20 @@ class ViewerSession {
     return StreamSettings::applyArgs(flags, {{"vrr", changed}}) ? profile : QString{};
   }
 
+  QJsonObject videoProfile(const ViewerHost &host) const {
+    if (!host.video || !host.save || target.resume.isEmpty() ||
+        target.endpoint.isEmpty() || target.app.isEmpty()) return {};
+    return host.video(target.endpoint, target.app);
+  }
+
   void showControls(const QJsonObject &body, ViewerHost &host, QProcess &child) {
     if (!controls || !host.choose || !ticket.isEmpty()) return;
     const auto number = body["ticket"].toString().toLatin1();
     if (!number.toULongLong() || QByteArray::number(number.toULongLong()) != number) return;
     ticket = number;
     const auto profile = timing(host);
-    const auto rows = ViewerControl::read(body, profile);
+    const auto video = videoProfile(host);
+    const auto rows = ViewerControl::read(body, profile, video, target.resume.mid(1));
     if (rows.isEmpty()) {
       respond(child, "deny");
       clear();
@@ -398,7 +411,7 @@ class ViewerSession {
       clear();
       if (host.dismiss) host.dismiss();
     });
-    host.choose(rows, [this, &host, guard, current, rows, profile](int row, int offset) {
+    host.choose(rows, [this, &host, guard, current, rows, profile, video](int row, int offset) {
       if (!current() || !choosing) return;
       choosing = false;
       const auto item = rows.value(row);
@@ -414,14 +427,25 @@ class ViewerSession {
         clear();
         return;
       }
-      host.ask(text, [this, &host, current, guard, item, offset, profile](bool yes) {
+      host.ask(text, [this, &host, current, guard, item, offset, profile, video](bool yes) {
         if (!current() || approved) return;
         const bool allow = yes && !clock.hasExpired(29000);
+        QJsonObject patch;
         if (allow && item.kind == ViewerControl::Vrr && profile == timing(host)) {
           auto changed = profile;
           changed[0] = offset ? '1' : '0';
-          proposal = {{"op", "reconnect"}, {"patch", QJsonObject{{"vrr", changed}}}};
+          patch.insert("vrr", changed);
           reviewedTiming = profile;
+        } else if (allow && (item.kind == ViewerControl::Vsync || item.kind == ViewerControl::Bitrate) &&
+                   !video.isEmpty() && video == videoProfile(host)) {
+          QJsonObject field;
+          if (item.kind == ViewerControl::Vsync) field.insert("vsync", bool(offset));
+          else field.insert("kbps", offset * item.rateStep);
+          patch.insert("video", field);
+          reviewedVideo = video;
+        }
+        if (!patch.isEmpty()) {
+          proposal = {{"op", "reconnect"}, {"patch", patch}};
           approved = valid(proposal);
           if (approved && respond(*guard, "reconnect")) return;
         }
@@ -552,7 +576,8 @@ public:
     } else if (approved && line == commit + ticket && !clock.hasExpired(29000)) {
       const auto op = proposal["op"].toString();
       const auto patch = proposal.value("patch").toObject();
-      bool ok = valid(proposal) && (reviewedTiming.isEmpty() || reviewedTiming == timing(host));
+      bool ok = valid(proposal) && (reviewedTiming.isEmpty() || reviewedTiming == timing(host)) &&
+                (reviewedVideo.isEmpty() || reviewedVideo == videoProfile(host));
       if (ok && !patch.isEmpty())
         ok = host.save && host.save(target.endpoint, target.app, patch);
       const bool close = ok && op != "settings" && op != "horizon" && op != "player";

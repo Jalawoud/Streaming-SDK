@@ -629,6 +629,16 @@ private:
         if (!StreamSettings::applyArgs(flags, approved)) return false;
         args = QStringList{args.first()} + flags;
       }
+      if (viewerHost.automaticRate && std::none_of(args.cbegin() + 1, args.cend(), [](const QString &arg) {
+            return arg == "--bitrate" || arg.startsWith("--bitrate=");
+          })) {
+        auto flags = args.mid(1);
+        const int rate = viewerHost.automaticRate(endpoint, args.first(), flags);
+        if (rate) {
+          if (!StreamSettings::applyArgs(flags, {{"video", QJsonObject{{"kbps", rate}}}})) return false;
+          args = QStringList{args.first()} + flags;
+        }
+      }
       if (invocation.contains("run")) return false;
       for (const auto &arg : args)
         if (arg.startsWith("--invocation=")) return false;

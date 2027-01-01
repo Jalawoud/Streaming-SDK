@@ -59,6 +59,16 @@ int companion(const QStringList &args) {
   if (scenario == "recording") return 0;
   if (after) {
     print("live media connection started");
+    if (scenario == "local-vsync") {
+      return args.contains("--resume") && !args.contains("--launch") &&
+             args.filter("--presentation=").size() == 1 &&
+             args.contains("--presentation=borderless,0,0") &&
+             args.contains("--bitrate=20000") ? 0 : 38;
+    }
+    if (scenario == "local-automatic") {
+      return args.contains("--resume") && args.filter("--bitrate=").size() == 1 &&
+             args.contains("--bitrate=57000") ? 0 : 39;
+    }
     if (scenario == "local-vrr") {
       return args.contains("--resume") && args.contains("--vrr=1,6ms,9950,90,750,1") &&
              !args.contains("--launch") && !args.contains("--vrr=0") ? 0 : 34;
@@ -76,13 +86,16 @@ int companion(const QStringList &args) {
     const QByteArray rows = R"({"ticket":"5","mouse":false,"fields":[{"handle":3,"key":"quality","owner":"core.video-draw.demo","label":"Quality","kind":"choice","range":["Eco","High"],"selected":0}]})";
     print("ui-viewer-controls invalid " + rows);
     print("ui-viewer-controls " + key + ' ' + rows);
+    const bool apply = scenario == "local-vrr" || scenario == "local-vsync" ||
+                       scenario == "local-bitrate" || scenario == "local-automatic";
+    const bool reconnect = apply || scenario == "local-changed" || scenario == "local-video-changed";
     const QByteArray expected = scenario == "local-guide" ? "guide" :
         scenario == "local-mouse" ? "mouse-on" : scenario == "local-field" ? "field 3 1" :
-        scenario == "local-vrr" || scenario == "local-changed" ? "reconnect" : "deny";
+        reconnect ? "reconnect" : "deny";
     if (readLine() != "viewer 5 " + expected) return 32;
-    if (scenario == "local-vrr" || scenario == "local-changed") {
+    if (reconnect) {
       print("ui-viewer-commit " + key + " 5");
-      if (readLine() != (scenario == "local-vrr" ? "viewer 5 applied" : "viewer 5 deny")) return 33;
+      if (readLine() != (apply ? "viewer 5 applied" : "viewer 5 deny")) return 33;
     }
     return 0;
   }
@@ -492,6 +505,101 @@ private slots:
     QCOMPARE(prompts, scenario == "local-cancel" || scenario == "local-invalid" ||
                       scenario == "local-mismatch" ? 0 : 1);
     QCOMPARE(writes, scenario == "local-vrr" ? 1 : 0);
+  }
+
+  void localVideoRows() {
+    using StreamingQt::ViewerControl;
+    const QJsonObject menu{{"mouse", QJsonValue::Null}, {"fields", QJsonArray{}}};
+    QJsonObject video{{"vsync", true}, {"kbps", 0}, {"codec", "hevc"}};
+    QStringList flags{"--presentation=borderless,1,1", "--bitrate=57000", "--profile=hevc"};
+    const auto rows = [&] { return ViewerControl::read(menu, {}, video, flags); };
+    QCOMPARE(rows().size(), 2);
+    const auto standard = rows().last();
+    QCOMPARE(standard.kind, ViewerControl::Bitrate);
+    QCOMPARE(standard.selected, 0);
+    QCOMPARE(standard.value(0), "Automatic");
+    QCOMPARE(standard.value(47), "23.5 Mbps");
+    QCOMPARE(standard.value(standard.last), "150 Mbps");
+    QVERIFY(standard.question(0).isEmpty());
+    QVERIFY(standard.question(standard.last + 1).isEmpty());
+    QCOMPARE(standard.command(1), "deny"); // No worker command for profile changes.
+    video["unlocked"] = true;
+    QCOMPARE(rows().last().value(1000), "500 Mbps");
+    video["kbps"] = 20000; // Saved value no longer matches the launch.
+    QCOMPARE(rows().size(), 1);
+    video["vsync"] = false;
+    QVERIFY(rows().isEmpty());
+    video = {{"codec", "pyrowave10"}, {"kbps", 0}};
+    QVERIFY(rows().isEmpty());
+    flags = {"--profile=pyrowave10-hdr", "--bitrate=280000"};
+    QCOMPARE(rows().size(), 1);
+    QCOMPARE(rows().first().value(1), "5 Mbps");
+    QCOMPARE(rows().first().value(600), "3000 Mbps");
+    flags.append("--bitrate=280000");
+    QVERIFY(rows().isEmpty());
+    flags = {"--profile=pyrowave", "--bitrate=500"};
+    QVERIFY(rows().isEmpty());
+  }
+
+  void localVideo_data() {
+    QTest::addColumn<QByteArray>("scenario");
+    for (const auto name : {"local-vsync", "local-bitrate", "local-automatic", "local-video-stale",
+                            "local-video-deny", "local-video-changed"})
+      QTest::newRow(name) << QByteArray(name);
+  }
+  void localVideo() {
+    QFETCH(QByteArray, scenario);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("VIEWER_TRACE", dir.filePath("log").toUtf8());
+    qputenv("VIEWER_CASE", scenario);
+    RecordingBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    StreamingQt::ViewerHost host;
+    QJsonObject video{{"vsync", true}, {"kbps", 20000}};
+    const bool sync = scenario == "local-vsync";
+    const bool automatic = scenario == "local-automatic";
+    int prompts = 0, saves = 0, recommendations = 0;
+    host.automaticRate = [&](const QString &ep, const QString &app, const QStringList &flags) {
+      ++recommendations;
+      return ep == "192.0.2.4" && app == "3" && flags.contains("--mode=2560x1440x120") &&
+             flags.filter("--bitrate=").isEmpty() ? 57000 : 0;
+    };
+    host.video = [&](const QString &ep, const QString &app) {
+      return ep == "192.0.2.4" && app == "3" ? video : QJsonObject{};
+    };
+    host.choose = [&](const QList<StreamingQt::ViewerControl> &rows, StreamingQt::ViewerHost::Selection pick) {
+      QCOMPARE(rows.size(), 5);
+      QCOMPARE(rows[3].kind, StreamingQt::ViewerControl::Vsync);
+      QCOMPARE(rows[4].kind, StreamingQt::ViewerControl::Bitrate);
+      QCOMPARE(rows[4].selected, 40);
+      pick(sync ? 3 : 4, sync || automatic ? 0 : 47);
+      pick(0, 0);
+    };
+    host.ask = [&](const QString &text, StreamingQt::ViewerHost::Decision reply) {
+      ++prompts;
+      QVERIFY(text.contains(sync ? "V-Sync" : automatic ? "20 Mbps to Automatic" : "20 Mbps to 23.5 Mbps"));
+      if (scenario == "local-video-stale") video["kbps"] = 21000;
+      reply(scenario != "local-video-deny");
+      if (scenario == "local-video-changed") video = {};
+      reply(true);
+    };
+    host.save = [&](const QString &ep, const QString &app, const QJsonObject &patch) {
+      ++saves;
+      const auto field = sync ? QJsonObject{{"vsync", false}} : QJsonObject{{"kbps", automatic ? 0 : 23500}};
+      return ep == "192.0.2.4" && app == "3" && patch == QJsonObject{{"video", field}};
+    };
+    bridge.installViewerHost(host);
+    QSignalSpy done(&bridge, &ClientBridge::done);
+    QVERIFY(bridge.run("ui-library-v3", "192.0.2.4", {}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    QVERIFY(bridge.run("stream", "192.0.2.4", {"3", "--resume", "--bitrate=20000",
+                                              "--presentation=borderless,1,1", "--mode=2560x1440x120"}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    QCOMPARE(prompts, 1);
+    QCOMPARE(saves, sync || automatic || scenario == "local-bitrate" ? 1 : 0);
+    QCOMPARE(recommendations, automatic ? 1 : 0);
   }
 
   void rememberOnlyAccess() {

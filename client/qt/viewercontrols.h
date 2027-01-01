@@ -10,13 +10,14 @@ namespace StreamingQt {
 // The renderer gets display values and returns only a row and an offset.
 // All authority stays with the paired viewer and the current game.
 struct ViewerControl {
-  enum Kind { Field, Guide, Mouse, Vrr, Controllers, Device };
+  enum Kind { Field, Guide, Mouse, Vrr, Controllers, Device, Vsync, Bitrate };
   Kind kind = Field;
   QString label, owner, key;
   QStringList choices;
   QString provider;
   bool identify = false, shared = false;
   int handle = 0, minimum = 0, last = 0, selected = 0;
+  int rateStep = 0;
 
   static QString tr(const char *text) {
     return QCoreApplication::translate("ViewerControl", text);
@@ -24,6 +25,11 @@ struct ViewerControl {
   QString value(int index) const {
     if (index < 0 || index > last || kind == Guide) return {};
     if (kind == Controllers) return tr("Open");
+    if (kind == Bitrate) {
+      if (!index) return tr("Automatic");
+      const int kbps = index * rateStep;
+      return tr("%1 Mbps").arg(kbps / 1000.0, 0, 'f', kbps % 1000 ? 1 : 0);
+    }
     return choices.isEmpty() ? QString::number(minimum + index) : choices.value(index);
   }
   bool allows(int index) const {
@@ -45,6 +51,11 @@ struct ViewerControl {
                              : tr("Return player one's controller to gamepad input?");
     case Vrr: return index ? tr("Enable VRR for this game and reconnect now?")
                            : tr("Disable VRR for this game and reconnect now?");
+    case Vsync: return index ? tr("Enable V-Sync for this game and reconnect now?")
+                             : tr("Disable V-Sync for this game and reconnect now?");
+    case Bitrate:
+      return tr("Change this game's bitrate from %1 to %2 and reconnect now?")
+          .arg(value(selected), value(index));
     case Field:
       return tr("Save and apply this setting to the running plugin?\n%1\n%2  ·  %3\n%4 → %5")
           .arg(owner, key, label, value(selected), value(index));
@@ -61,12 +72,13 @@ struct ViewerControl {
     case Guide: return "guide";
     case Mouse: return index ? "mouse-on" : "mouse-off";
     case Field: return "field " + QByteArray::number(handle) + ' ' + QByteArray::number(index);
-    case Vrr: break; // Handled locally by the launcher.
+    case Vrr: case Vsync: case Bitrate: break; // Handled locally by the launcher.
     }
     return "deny";
   }
 
-  static QList<ViewerControl> read(const QJsonObject &body, const QString &vrr) {
+  static QList<ViewerControl> read(const QJsonObject &body, const QString &vrr,
+                                   const QJsonObject &video = {}, const QStringList &args = {}) {
     if (body.contains("devices")) {
       for (const auto &key : body.keys())
         if (key != "devices" && key != "ticket" && key != "source") return {};
@@ -144,10 +156,57 @@ struct ViewerControl {
       used.insert(item.handle);
       result.append(item);
     }
+    appendVideo(result, video, args);
     return result;
   }
 
 private:
+  // Only the trusted launcher supplies these rows. A provider's field name
+  // or choice can never turn a plugin edit into a game profile change.
+  static void appendVideo(QList<ViewerControl> &rows, const QJsonObject &video,
+                          const QStringList &args) {
+    if (!StreamSettings::validVideo(video)) return;
+    QString presentation, rate, codec;
+    for (const auto &arg : args) {
+      auto read = [&](const QString &name, QString &value) {
+        if (arg == name) return false;
+        if (!arg.startsWith(name + '=')) return true;
+        if (!value.isEmpty()) return false;
+        value = arg.mid(name.size() + 1);
+        return !value.isEmpty();
+      };
+      if (!read("--presentation", presentation) || !read("--bitrate", rate) ||
+          !read("--profile", codec)) return;
+    }
+    static const QRegularExpression mode(R"(\A(?:borderless|fullscreen|windowed),([01]),[01]\z)");
+    const auto active = mode.match(presentation);
+    if (active.hasMatch() && video["vsync"] == (active.captured(1) == "1")) {
+      ViewerControl item;
+      item.kind = Vsync;
+      item.label = tr("V-Sync");
+      item.choices = {tr("Off"), tr("On")};
+      item.last = 1;
+      item.selected = video["vsync"].toBool();
+      rows.append(item);
+    }
+    const bool pyro = codec.startsWith("pyrowave");
+    if (video["codec"].toString().startsWith("pyrowave") != pyro) return;
+    const int step = pyro ? 5000 : 500;
+    const int limit = pyro ? 3000000 : video["unlocked"].toBool() ? 500000 : 150000;
+    const int saved = video["kbps"].toInt(-1), requested = rate.toInt();
+    if (saved < 0 || saved > limit || saved % step || (saved && saved != requested)) return;
+    // Automatic can be resolved by the launcher before starting the viewer.
+    if (!rate.isEmpty() && (requested <= 0 || requested > limit || requested % step ||
+                            QString::number(requested) != rate)) return;
+    ViewerControl item;
+    item.kind = Bitrate;
+    item.label = tr("Bitrate");
+    item.rateStep = step;
+    item.last = limit / step;
+    item.selected = saved / step;
+    rows.append(item);
+  }
+
   static QList<ViewerControl> readDevices(const QJsonObject &body) {
     const auto list = body["devices"].toArray();
     if (list.isEmpty() || list.size() > 16) return {};

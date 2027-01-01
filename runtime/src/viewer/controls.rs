@@ -275,8 +275,9 @@ mod tests {
     fn qt_launcher_timing() -> Result<()> {
         let case = std::env::var("STREAMING_VIEWER_TEST_CASE")?;
         let expect_close = match case.as_str() {
-            "timing-on" | "timing-off" | "timing-replaced" => true,
-            "timing-deny" | "timing-cancel" | "timing-stale" => false,
+            "timing-on" | "timing-off" | "timing-replaced" | "timing-vsync" | "timing-rate"
+            | "timing-auto" => true,
+            "timing-deny" | "timing-cancel" | "timing-stale" | "timing-rate-stale" => false,
             _ => return Err("unknown launcher timing test".into()),
         };
         let stop = Arc::new(AtomicBool::new(false));

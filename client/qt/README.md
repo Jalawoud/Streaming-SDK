@@ -78,6 +78,15 @@ endpoint and game, return the effective six-field VRR profile including
 the preferred timing values when disabled. Return an empty string when
 the game is ineligible. Persist only the reviewed game patch. The adapter
 and companion check the current ticket before reconnecting.
+
+For V-Sync and bitrate changes, supply `video` and `save`. Return only
+the current game's effective video fields, including the default `vsync`
+and `kbps` when applicable. Return an empty object for any other game.
+The adapter checks the active launch arguments and rechecks the profile
+before saving a single field. A zero bitrate selects Automatic. If the
+launcher calculates a rate, use `automaticRate` to resolve that selection
+from the final mode and codec in kbps. This callback runs only when
+there is no explicit rate. Returning zero retains the transport default.
 See [trusted launcher controls](../../runtime/viewer.md#trusted-launcher-controls).
 
 ## Optional library view

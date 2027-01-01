@@ -22,9 +22,11 @@ prompt asks for confirmation of the specific change.
   middle and right, the bumpers use the two side buttons and the D-pad
   scrolls. Other players remain gamepads. Focus loss releases clicks.
   Choose mouse mode again to return to gamepad input.
-* **Variable refresh rate** can switch the active game's saved timing profile
-  on or off and reconnect to that game. The launcher checks the effective
+* **Variable refresh rate**, **V-Sync** and **Bitrate** change one setting
+  for the active game and reconnect to it. The launcher checks the effective
   launch arguments and rechecks the reviewed profile before saving.
+  **Automatic** keeps bitrate selection with the launcher. Manual steps
+  are 0.5 Mbps for standard video and 5 Mbps for PyroWave.
 * **Connected controllers** shows visible players and local power status
   when the SDL broker is active. Choose **Identify** to request a single
   short vibration. Choose **Share this stream** to share supported touch,
